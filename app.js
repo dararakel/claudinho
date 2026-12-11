@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1530';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1535';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -977,7 +977,8 @@
     return Boolean(eyesPrintView && !eyesPrintView.classList.contains('hidden'));
   }
   function atualizarBotaoPrintTopo() {
-    if (!btnLastPrint) return;
+    // pode ser chamada no início, antes do botão existir: aí só ignora (ela roda de novo depois)
+    try { if (!btnLastPrint) return; } catch (_) { return; }
     const aberto = printVisivel();
     const mostrar = eyesOnlyMode && (temAcessoPrint() || Boolean(printUrlAtual) || aberto);
     btnLastPrint.classList.toggle('hidden', !mostrar);
