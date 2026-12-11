@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1350';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1340';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -748,60 +748,6 @@
     }
   }
 
-  // Vai buscando o andamento do job no PC até terminar; se a internet cair, continua tentando
-  async function acompanharJobAgy(base, token, jobId, tratar) {
-    let desde = 0;
-    let falhas = 0;
-    const inicio = Date.now();
-    for (;;) {
-      try {
-        const r = await fetch(`${base}/api/job?id=${encodeURIComponent(jobId)}&desde=${desde}`, { headers: { 'X-Token': token }, cache: 'no-store' });
-        if (r.status === 404) throw new Error('job-sumiu');
-        if (r.status === 401) throw new Error('token');
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const d = await r.json();
-        for (const ev of d.eventos || []) { try { tratar(ev); } catch (_) {} }
-        desde = d.total;
-        falhas = 0;
-        if (d.estado === 'pronto') return;
-      } catch (err) {
-        if (err.message === 'job-sumiu' || err.message === 'token') throw err;
-        falhas++;
-        if (falhas === 3) logSerial('AGY', 'Sem conexão com o PC agora; continuo tentando...', 'warn');
-      }
-      if (Date.now() - inicio > 45 * 60000) throw new Error('demorou demais');
-      await new Promise((ok) => setTimeout(ok, falhas ? 4000 : 2000));
-    }
-  }
-
-  // Se o app foi fechado no meio de uma tarefa, ao abrir de novo ele busca a resposta que ficou no PC
-  async function retomarJobAgy() {
-    const jobId = (() => { try { return localStorage.getItem('claudinho_job_agy'); } catch (_) { return null; } })();
-    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
-    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
-    if (!jobId || !base || !token || isWorkingOnTask) return;
-    isWorkingOnTask = true;
-    const porAgente = {};
-    try {
-      logSerial('AGY', 'Retomando a tarefa do Antigravity que ficou em andamento...', 'sys');
-      await acompanharJobAgy(base, token, jobId, (ev) => {
-        if (ev.type === 'progresso') avisarProgressoAgy(ev.data);
-        else if (ev.type === 'text' && ev.agent) porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
-      });
-      let r = String(porAgente.resposta || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
-      if (r.length > 600) r = r.slice(0, 600).replace(/\s+\S*$/, '') + '...';
-      r = await traduzirSeIngles(r);
-      replyLine.textContent = r || 'O Antigravity terminou a tarefa anterior.';
-      await speakText(r ? 'Sobre a tarefa que você pediu antes, o Antigravity respondeu: ' + r : 'O Antigravity terminou a tarefa que você pediu antes.');
-    } catch (err) {
-      logSerial('AGY', `Não deu para retomar a tarefa (${err.message}).`, 'warn');
-    } finally {
-      isWorkingOnTask = false;
-      try { localStorage.removeItem('claudinho_job_agy'); } catch (_) {}
-    }
-  }
-  setTimeout(retomarJobAgy, 4000);
-
   async function sendToAntigravity(task) {
     passoAgy = 0;
     ultimoProgressoFalado = 0;
@@ -827,29 +773,39 @@
     const porAgente = {};
     let ultimoAgente = '';
     try {
-      // Tarefa vira um "job" no PC: se o iPhone cair ou o app fechar, o Antigravity continua e a resposta fica guardada
-      const resIni = await fetch(base + '/api/send', {
+      const res = await fetch(base + '/api/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Token': token },
-        body: JSON.stringify({ text: taskFinal, job: true }),
+        body: JSON.stringify({ text: taskFinal }),
       });
-      if (resIni.status === 401) throw new Error('token');
-      if (resIni.status === 409) throw new Error('ocupado');
-      if (!resIni.ok) throw new Error('HTTP ' + resIni.status);
-      const { id: jobId } = await resIni.json();
-      try { localStorage.setItem('claudinho_job_agy', jobId); } catch (_) {}
-      await acompanharJobAgy(base, token, jobId, (ev) => {
-        if (ev.type === 'status') {
-          replyLine.textContent = ev.data;
-          logSerial('AGY', ev.data, 'warn');
-        } else if (ev.type === 'progresso') {
-          avisarProgressoAgy(ev.data);
-        } else if (ev.type === 'text' && ev.agent) {
-          porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
-          ultimoAgente = ev.agent;
+      if (res.status === 401) throw new Error('token');
+      if (res.status === 409) throw new Error('ocupado');
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const linha = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!linha) continue;
+          let ev;
+          try { ev = JSON.parse(linha); } catch (_) { continue; }
+          if (ev.type === 'status') {
+            replyLine.textContent = ev.data;
+            logSerial('AGY', ev.data, 'warn');
+          } else if (ev.type === 'progresso') {
+            avisarProgressoAgy(ev.data);
+          } else if (ev.type === 'text' && ev.agent) {
+            porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
+            ultimoAgente = ev.agent;
+          }
         }
-      });
-      try { localStorage.removeItem('claudinho_job_agy'); } catch (_) {}
+      }
       // A resposta final do Antigravity vem do hub como agente 'resposta' (lida da conversa dele)
       const bruto = (porAgente.resposta || porAgente[ultimoAgente] || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
       let resumo = bruto.length > 600 ? bruto.slice(0, 600).replace(/\s+\S*$/, '') + '...' : bruto;
@@ -1275,7 +1231,7 @@
     // Target parameters per expression (full circular AMOLED 384x384)
     let tLW = 68, tRW = 68, tLH = 92, tRH = 92;
     let tHappy = 0, tSleepy = 0, tTiltL = 0, tTiltR = 0, tBounce = Math.sin(phase * 0.8) * 3.5;
-    let eyeColor = ledColor;
+    let eyeColor = '#38bdf8';
     let isHeart = false;
 
     if (isAsleep) {
@@ -1285,7 +1241,7 @@
       tLH = 16;
       tRH = 16;
       tBounce = breath * 6;
-      eyeColor = '#6366f1';
+      eyeColor = '#3b82f6';
       eyeState.targetLookX = 0;
       eyeState.targetLookY = 4;
     } else if (isWorking) {
@@ -1293,19 +1249,19 @@
       tLH = 62; tRH = 66;
       tSleepy = 0.16;
       tBounce = Math.sin(phase * 2.2) * 2.5;
-      eyeColor = '#c084fc';
+      eyeColor = '#38bdf8';
     } else if (expr === 'listening') {
       tLW = 72 + micLevel * 18;
       tRW = 72 + micLevel * 18;
       tLH = 100 + micLevel * 28;
       tRH = 100 + micLevel * 28;
-      eyeColor = '#38f8a8';
+      eyeColor = '#38bdf8';
       tBounce = -micLevel * 12;
     } else if (expr === 'thinking') {
       tLW = 66; tRW = 66;
       tLH = 68; tRH = 74;
       tSleepy = 0.22;
-      eyeColor = '#c084fc';
+      eyeColor = '#38bdf8';
     } else if (expr === 'speaking') {
       const pulse = Math.abs(Math.sin(phase * 1.9));
       tLW = 72; tRW = 72;
@@ -1318,30 +1274,30 @@
       tLH = 82; tRH = 82;
       tHappy = 1;
       tBounce = -Math.abs(Math.sin(phase * 2.0)) * 10;
-      eyeColor = '#38f8a8';
+      eyeColor = '#38bdf8';
     } else if (expr === 'love') {
       tLW = 86; tRW = 86;
       tLH = 86; tRH = 86;
       isHeart = true;
       tBounce = -Math.abs(Math.sin(phase * 2.2)) * 11;
-      eyeColor = '#fb7185';
+      eyeColor = '#38bdf8';
     } else if (expr === 'surprised') {
       tLW = 84; tRW = 84;
       tLH = 114; tRH = 114;
       tBounce = -8;
-      eyeColor = '#fbbf24';
+      eyeColor = '#38bdf8';
     } else if (expr === 'sleepy') {
       tLW = 74; tRW = 74;
       tLH = 56; tRH = 56;
       tSleepy = 0.48;
       tBounce = Math.sin(phase * 0.45) * 4;
-      eyeColor = '#818cf8';
+      eyeColor = '#3b82f6';
     } else if (expr === 'confused') {
       tLW = 62; tRW = 78;
       tLH = 60; tRH = 98;
       tTiltL = -0.14;
       tTiltR = 0.08;
-      eyeColor = '#fb923c';
+      eyeColor = '#38bdf8';
     } else if (expr === 'angry') {
       tLW = 76; tRW = 76;
       tLH = 82; tRH = 82;
@@ -1416,9 +1372,9 @@
     ctx.fill();
     ctx.stroke();
 
-    // Animated glowing code lines inside the laptop screen
+    // Animated glowing code lines inside the laptop screen (all blue shades)
     ctx.shadowBlur = 6;
-    const lineColors = ['#38bdf8', '#c084fc', '#38f8a8', '#7dd3fc'];
+    const lineColors = ['#38bdf8', '#7dd3fc', '#0ea5e9', '#bae6fd'];
     for (let i = 0; i < 4; i++) {
       const prog = ((t * 1.9 + i * 0.75) % 2.4) / 2.4;
       const barW = 24 + Math.min(1, prog * 1.4) * (lidW - 44);
@@ -1467,24 +1423,24 @@
     const leftTap = Math.max(0, Math.sin(t * 11));
     const rightTap = Math.max(0, Math.sin(t * 11 + Math.PI));
 
-    // Tiny key-press spark flash when a paw lands
+    // Tiny key-press spark flash when a paw lands (blue)
     if (leftTap < 0.22) {
-      ctx.fillStyle = '#38f8a8';
+      ctx.fillStyle = '#7dd3fc';
       ctx.beginPath();
       ctx.arc(-28, 12, 5, 0, Math.PI * 2);
       ctx.fill();
     }
     if (rightTap < 0.22) {
-      ctx.fillStyle = '#c084fc';
+      ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
       ctx.arc(28, 12, 5, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Left paw
-    ctx.shadowColor = '#c084fc';
+    // Left paw (blue)
+    ctx.shadowColor = '#38bdf8';
     ctx.shadowBlur = 12;
-    ctx.fillStyle = '#e9d5ff';
+    ctx.fillStyle = '#bae6fd';
     ctx.beginPath();
     ctx.ellipse(-30 + Math.sin(t * 5.5) * 4, 15 - leftTap * 12, 13, 9, -0.18, 0, Math.PI * 2);
     ctx.fill();
@@ -1499,10 +1455,10 @@
 
   function drawThoughtCloud(cx, cy, t) {
     ctx.save();
-    const glowColor = '#c084fc';
+    const glowColor = '#38bdf8';
     ctx.shadowColor = glowColor;
     ctx.shadowBlur = 18;
-    ctx.fillStyle = '#e9d5ff';
+    ctx.fillStyle = '#bae6fd';
 
     // Trailing thought bubble dots leading up from the eyes
     const bob1 = Math.sin(t * 2.4) * 2.5;
@@ -1524,9 +1480,9 @@
     ctx.arc(cx + 2, cy + 10, 17, 0, Math.PI * 2);
     ctx.fill();
 
-    // 3 animated pulsing dots inside the cloud
+    // 3 animated pulsing dots inside the cloud (deep blue)
     ctx.shadowBlur = 0;
-    ctx.fillStyle = '#581c87';
+    ctx.fillStyle = '#0369a1';
     for (let i = 0; i < 3; i++) {
       const bounce = Math.max(0, Math.sin(t * 3.5 - i * 0.9)) * 4.5;
       ctx.beginPath();
