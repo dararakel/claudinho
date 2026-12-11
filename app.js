@@ -1,7 +1,73 @@
 (() => {
   const SESSION_ID = 'claudinho-' + Math.random().toString(36).slice(2, 8);
   const IS_STATIC_HOST = !['localhost', '127.0.0.1'].includes(window.location.hostname);
-  const staticHistory = [];
+  // Memória das conversas (fica guardada no aparelho, sobrevive a fechar o app)
+  const HIST_KEY = 'claudinho_historico';
+  const MEM_KEY = 'claudinho_memoria';
+  const HIST_MAX = 40;
+  const staticHistory = (() => {
+    try {
+      const h = JSON.parse(localStorage.getItem(HIST_KEY) || '[]');
+      return Array.isArray(h) ? h.filter((m) => m && m.role && typeof m.content === 'string').slice(-HIST_MAX) : [];
+    } catch (_) { return []; }
+  })();
+  let memoriaLonga = (() => { try { return localStorage.getItem(MEM_KEY) || ''; } catch (_) { return ''; } })();
+  let trocasDesdeResumo = Number((() => { try { return localStorage.getItem('claudinho_trocas') || '0'; } catch (_) { return '0'; } })()) || 0;
+  let resumindoMemoria = false;
+
+  function salvarHistorico() {
+    try {
+      localStorage.setItem(HIST_KEY, JSON.stringify(staticHistory.slice(-HIST_MAX)));
+      localStorage.setItem('claudinho_trocas', String(trocasDesdeResumo));
+    } catch (_) {}
+  }
+
+  async function perguntarIA(messages, maxTokens) {
+    const chave = (localStorage.getItem('muse_api_key_groq') || '').trim();
+    if (chave) {
+      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${chave}` },
+        body: JSON.stringify({ model: cachedStaticGroqModel || 'llama-3.1-8b-instant', messages, temperature: 0.2, max_tokens: maxTokens }),
+      });
+      if (!r.ok) throw new Error('Groq HTTP ' + r.status);
+      const d = await r.json();
+      return d?.choices?.[0]?.message?.content || '';
+    }
+    const r = await fetch('https://text.pollinations.ai/openai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'openai', messages, temperature: 0.2, max_tokens: maxTokens }),
+    });
+    if (!r.ok) throw new Error('Pollinations HTTP ' + r.status);
+    const d = await r.json();
+    return d?.choices?.[0]?.message?.content || '';
+  }
+
+  // De tempos em tempos, guarda o que importa das conversas num resumo que nunca se perde
+  async function atualizarMemoriaLonga() {
+    if (resumindoMemoria) return;
+    resumindoMemoria = true;
+    try {
+      const conversa = staticHistory.slice(-16).map((m) => (m.role === 'user' ? 'Pessoa: ' : 'Claudinho: ') + m.content).join('\n');
+      const novo = await perguntarIA([
+        { role: 'system', content: 'Você mantém as anotações de memória do Claudinho, assistente da casa. Junte as anotações antigas com o que há de novo na conversa. Guarde só fatos duradouros e úteis: nomes, preferências, combinados, pedidos, assuntos em andamento, datas. Descarte conversa fiada. Responda só com as anotações em português, em frases curtas separadas por " | ", no máximo 1500 caracteres.' },
+        { role: 'user', content: `Anotações antigas:\n${memoriaLonga || '(nenhuma)'}\n\nConversa recente:\n${conversa}` },
+      ], 600);
+      const limpo = String(novo || '').replace(/\s+/g, ' ').trim().slice(0, 1800);
+      if (limpo) {
+        memoriaLonga = limpo;
+        localStorage.setItem(MEM_KEY, memoriaLonga);
+        trocasDesdeResumo = 0;
+        salvarHistorico();
+        logSerial('MEMÓRIA', 'Anotações de memória atualizadas.', 'sys');
+      }
+    } catch (err) {
+      logSerial('MEMÓRIA', `Não consegui atualizar a memória agora (${err.message}).`, 'warn');
+    } finally {
+      resumindoMemoria = false;
+    }
+  }
   let cachedStaticGroqModel = null;
 
   // Register PWA Service Worker
@@ -1266,7 +1332,8 @@
     const groqKey = hasGroqKey();
     const nowStr = new Date().toLocaleString('pt-BR');
     const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA fofo com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32. Responda em português do Brasil, de forma natural e curta (1 a 3 frases), sem markdown. Para mudar sua expressão, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal). Hora local: ${nowStr}.`;
-    const messages = [{ role: 'system', content: sysPrompt }, ...staticHistory.slice(-10), { role: 'user', content: clean }];
+    const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade.';
+    const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-20), { role: 'user', content: clean }];
 
     let rawReply = '';
     let providerLabel = 'Pollinations AI (100% Grátis)';
@@ -1308,7 +1375,10 @@
     }).trim();
 
     staticHistory.push({ role: 'user', content: clean }, { role: 'assistant', content: reply });
-    if (staticHistory.length > 20) staticHistory.splice(0, staticHistory.length - 20);
+    if (staticHistory.length > HIST_MAX) staticHistory.splice(0, staticHistory.length - HIST_MAX);
+    trocasDesdeResumo++;
+    salvarHistorico();
+    if (trocasDesdeResumo >= 6) atualizarMemoriaLonga();
     return { reply, commands, provider: providerLabel, latencyMs: Date.now() - startMs };
   }
 
@@ -1970,11 +2040,19 @@
   });
 
   btnResetMem.addEventListener('click', async () => {
-    await fetch('/api/reset', {
+    staticHistory.length = 0;
+    memoriaLonga = '';
+    trocasDesdeResumo = 0;
+    try { localStorage.removeItem(HIST_KEY); localStorage.removeItem(MEM_KEY); localStorage.removeItem('claudinho_trocas'); } catch (_) {}
+    if (!IS_STATIC_HOST) {
+      try {
+        await fetch('/api/reset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: SESSION_ID }),
     });
+      } catch (_) {}
+    }
     heardLine.textContent = 'Memória limpa!';
     replyLine.textContent = 'Pronto para uma nova conversa.';
     logSerial('MUSE', 'Histórico de conversa reiniciado.', 'warn');
