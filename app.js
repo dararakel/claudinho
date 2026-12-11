@@ -1,4 +1,17 @@
 (() => {
+  // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
+  const CLAUDINHO_VERSAO = 'v2026.12.11-0914';
+  (() => {
+    const mostrar = () => {
+      if (document.getElementById('versaoClaudinho')) return;
+      const el = document.createElement('div');
+      el.id = 'versaoClaudinho';
+      el.textContent = CLAUDINHO_VERSAO;
+      el.style.cssText = 'position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));z-index:99999;font:11px/1.2 ui-monospace,Menlo,monospace;color:rgba(255,255,255,.45);pointer-events:none;';
+      document.body.appendChild(el);
+    };
+    if (document.body) mostrar(); else document.addEventListener('DOMContentLoaded', mostrar);
+  })();
   const SESSION_ID = 'claudinho-' + Math.random().toString(36).slice(2, 8);
   const IS_STATIC_HOST = !['localhost', '127.0.0.1'].includes(window.location.hostname);
   // Memória das conversas (fica guardada no aparelho, sobrevive a fechar o app)
