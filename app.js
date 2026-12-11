@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-0952';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1010';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -593,6 +593,97 @@
     if (campo) campo.addEventListener('change', () => { if (campo.value.trim().length >= 16) carregarDaNuvem(); });
   })();
   carregarDaNuvem();
+
+  // ===== Botão "Salvar" ao lado de cada chave =====
+  function botaoSalvar(input, salvar) {
+    if (!input || input.dataset.temSalvar) return;
+    input.dataset.temSalvar = '1';
+    const linha = document.createElement('div');
+    linha.style.cssText = 'display:flex;gap:6px;align-items:center;width:100%;margin-top:6px;';
+    input.parentNode.insertBefore(linha, input);
+    linha.appendChild(input);
+    input.style.flex = '1 1 auto';
+    input.style.minWidth = '0';
+    input.style.marginTop = '0';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-primary';
+    btn.textContent = 'Salvar';
+    btn.style.cssText = 'flex:0 0 auto;padding:8px 12px;white-space:nowrap;';
+    const aviso = document.createElement('div');
+    aviso.style.cssText = 'font-size:12px;margin:2px 0 4px;min-height:14px;';
+    linha.insertAdjacentElement('afterend', aviso);
+    btn.addEventListener('click', async () => {
+      const valor = input.value.trim();
+      input.value = valor;
+      btn.disabled = true;
+      aviso.style.color = '#94a3b8';
+      aviso.textContent = 'Salvando...';
+      try {
+        const msg = await salvar(valor);
+        aviso.style.color = '#4ade80';
+        aviso.textContent = msg || 'Salvo ✓';
+      } catch (err) {
+        aviso.style.color = '#f87171';
+        aviso.textContent = err.message || 'Não consegui salvar';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    linha.appendChild(btn);
+    // se o campo for escondido (ex.: IA sem chave), esconde a linha toda
+    const ajustar = () => { const esc = input.classList.contains('hidden'); linha.style.display = esc ? 'none' : 'flex'; aviso.style.display = esc ? 'none' : ''; };
+    new MutationObserver(ajustar).observe(input, { attributes: true, attributeFilter: ['class'] });
+    ajustar();
+  }
+
+  // Chave da IA (Groq etc.): salva e testa na hora
+  botaoSalvar(aiApiKey, async (valor) => {
+    const prov = aiProvider ? aiProvider.value : 'groq';
+    localStorage.setItem(`muse_api_key_${prov}`, valor);
+    if (aiProvider) localStorage.setItem('muse_ai_provider', prov);
+    cachedStaticGroqModel = null;
+    if (typeof syncProviderUI === 'function') syncProviderUI();
+    if (!valor) return 'Chave apagada ✓';
+    if (prov === 'groq') {
+      if (!valor.startsWith('gsk_')) throw new Error('Salva, mas chave do Groq deve começar com gsk_');
+      const r = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${valor}` } });
+      if (r.status === 401) throw new Error('Salva, mas o Groq recusou essa chave (inválida)');
+      if (!r.ok) return 'Salvo ✓ (não deu para testar agora)';
+      return 'Salvo ✓ — chave do Groq funcionando';
+    }
+    return 'Salvo ✓';
+  });
+
+  // Endereço e token do PC (hub do Antigravity / voz do PC)
+  botaoSalvar(document.getElementById('hubUrlInput'), async (valor) => {
+    const limpo = valor.replace(/\/+$/, '');
+    if (limpo && !/^https:\/\//i.test(limpo)) throw new Error('O endereço precisa começar com https://');
+    localStorage.setItem('claudinho_hub_url', limpo);
+    return limpo ? 'Salvo ✓' : 'Endereço apagado ✓';
+  });
+  botaoSalvar(document.getElementById('hubTokenInput'), async (valor) => {
+    localStorage.setItem('claudinho_hub_token', valor);
+    const base = (localStorage.getItem('claudinho_hub_url') || '').replace(/\/+$/, '');
+    if (!valor) return 'Token apagado ✓';
+    if (!base) return 'Salvo ✓ (falta o endereço do PC)';
+    try {
+      const r = await fetch(base + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': valor }, body: JSON.stringify({ text: 'oi' }) });
+      if (r.status === 401) throw new Error('Salvo, mas o PC recusou esse token');
+      return r.ok ? 'Salvo ✓ — PC respondeu' : 'Salvo ✓ (PC respondeu com erro ' + r.status + ')';
+    } catch (e) {
+      if (/token/.test(e.message)) throw e;
+      return 'Salvo ✓ (PC desligado ou túnel fechado agora)';
+    }
+  });
+
+  // Chave da memória (Supabase): salva e carrega a memória dessa chave
+  botaoSalvar(document.getElementById('memChaveInput'), async (valor) => {
+    if (valor.length < 16) throw new Error('A chave da memória precisa ter pelo menos 16 caracteres');
+    localStorage.setItem('claudinho_nuvem_chave', valor);
+    await carregarDaNuvem();
+    return 'Salvo ✓ — memória sincronizada';
+  });
 
   async function sendToAntigravity(task) {
     const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
@@ -1218,6 +1309,7 @@
     if (audioCtx && audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
     }
+    if (alwaysListening && !isSpeaking) voltarSessaoParaOuvir();
     if (!speechUnlocked && 'speechSynthesis' in window) {
       speechUnlocked = true;
       try {
@@ -1398,10 +1490,7 @@
     if (!IS_IOS || !micStream) return;
     try { micStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
     try { if (vadProcessor) { vadProcessor.onaudioprocess = null; vadProcessor.disconnect(); } } catch (_) {}
-    try { if (audioCtx) audioCtx.close(); } catch (_) {}
     micStream = null;
-    audioCtx = null;
-    analyser = null;
     vadProcessor = null;
     vadActive = false;
     vadSpeaking = false;
@@ -1420,7 +1509,21 @@
     }, 350);
   }
 
+  // iPhone: depois de falar, a sessão de áudio volta a aceitar microfone (senão ele fica surdo)
+  function voltarSessaoParaOuvir() {
+    try { if (navigator.audioSession && navigator.audioSession.type !== 'auto') navigator.audioSession.type = 'auto'; } catch (_) {}
+  }
+  // Cria/destrava o AudioContext DENTRO do toque (no iPhone, criado depois fica mudo e o VAD não ouve nada)
+  function garantirAudioCtx() {
+    try {
+      if (!audioCtx || audioCtx.state === 'closed') audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    } catch (_) {}
+    return audioCtx;
+  }
+
   function finishSpeaking() {
+    voltarSessaoParaOuvir();
     resumeMicAfterSpeech();
     if (speakWatchdog) {
       clearTimeout(speakWatchdog);
@@ -2083,12 +2186,13 @@
       // iPhone: a sessão de áudio precisa voltar ao normal antes de pedir o microfone
       try { if (navigator.audioSession && navigator.audioSession.type !== 'auto') navigator.audioSession.type = 'auto'; } catch (_) {}
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      garantirAudioCtx();
       const source = audioCtx.createMediaStreamSource(micStream);
-      analyser = audioCtx.createAnalyser();
+      if (!analyser) analyser = audioCtx.createAnalyser();
       analyser.fftSize = 128;
       source.connect(analyser);
-      logSerial('ES7210', 'Stream de áudio do microfone capturado (PCM)', 'info');
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      logSerial('ES7210', `Stream de áudio do microfone capturado (PCM) — áudio ${audioCtx.state}`, 'info');
       return true;
     } catch (err) {
       logSerial('ES7210', `Permissão de microfone negada ou sem mic: ${err.message}`, 'warn');
@@ -2097,6 +2201,8 @@
   }
 
   async function startAlwaysListening() {
+    voltarSessaoParaOuvir();
+    garantirAudioCtx();
     const micOk = await initMicVisualizer();
     if (!micOk) return;
 
