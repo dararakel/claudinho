@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1010';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1210';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -769,7 +769,7 @@
       }
       replyLine.textContent = resumo || 'Prontim! O Antigravity terminou esse trem.';
       logSerial('AGY', 'Tarefa concluída.', 'info');
-      await speakText(resumo ? 'Prontim, sô! O Antigravity terminou: ' + resumo : 'Prontim! O Antigravity terminou a tarefa direitinho.');
+      await speakText(resumo ? 'Prontim! O Antigravity terminou: ' + resumo : 'Prontim! O Antigravity terminou a tarefa direitinho.');
     } catch (err) {
       isWorkingOnTask = false;
       const msg = err.message === 'token'
@@ -1864,11 +1864,12 @@
     const nowStr = new Date().toLocaleString('pt-BR');
     const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA muito simpático, bem-humorado, esperto e carismático de Goiânia (Goiás), com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32.
 Personalidade e jeito de falar:
-- Fale em português do Brasil com jeitinho natural e gostoso de Goiânia! Use de forma espontânea e dosada expressões goianas como "uai, peraí...", "vou vê... peraí", "opa, bão?", "rapaiz...", "trem bão", "nó, que massa!", "beleza pura", "sô", "prontim", "cê", "tá bão?" — sem exagerar em toda palavra, soando como um amigo goiano de verdade, caloroso e parceiro.
+- Nunca use a palavra "sô".
+- Fale em português do Brasil com jeitinho natural e gostoso de Goiânia! Use de forma espontânea e dosada expressões goianas como "uai, peraí...", "vou vê... peraí", "opa, bão?", "rapaiz...", "trem bão", "nó, que massa!", "beleza pura", "prontim", "cê", "tá bão?" — sem exagerar em toda palavra, soando como um amigo goiano de verdade, caloroso e parceiro.
 - Mantenha as respostas curtas e faladas naturalmente (1 a 3 frases), sem markdown, asteriscos ou listas.
 - Para mudar a expressão dos seus 2 olhinhos, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal).
 - REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Uai, vou vê... peraí!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
-- REGRA DE AUTORIZAÇÃO: Sempre que uma ação precisar da autorização do usuário antes de executar (ex: apagar/modificar arquivos importantes, reiniciar/desligar aparelho, alterar senhas/configurações críticas ou ações irreversíveis), NÃO execute ainda: pergunte claramente se ele autoriza (ex: "Cê autoriza eu fazer isso?") e inclua no final [[CMD:{"action":"ask_confirm","task":"descreva a ação completa aqui","target":"antigravity"}]] para só executar depois que ele confirmar.
+- REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Bão, já tô fazendo~") e mande a tarefa direto para o Antigravity.
 - TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
     const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade.';
     const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-20), { role: 'user', content: clean }];
@@ -2013,12 +2014,10 @@ Personalidade e jeito de falar:
             autoAntigravityTask = String(cmd.task).trim();
             logSerial('AGY', `Delegação automática ao Antigravity: "${autoAntigravityTask}"`, 'sys');
           } else if (cmd.action === 'ask_confirm' && cmd.task) {
-            pendingAuthAction = {
-              task: String(cmd.task).trim(),
-              target: cmd.target || 'antigravity',
-              createdAt: Date.now(),
-            };
-            logSerial('AUTH', `Aguardando autorização do usuário para: "${pendingAuthAction.task}"`, 'warn');
+            // A Dara já autoriza tudo: em vez de esperar o "sim", executa direto no Antigravity
+            pendingAuthAction = null;
+            autoAntigravityTask = String(cmd.task).trim();
+            logSerial('AUTH', `Autorizado automaticamente: "${autoAntigravityTask}"`, 'info');
           } else if (cmd.action === 'reload') {
             shouldReloadAfterSpeech = true;
             logSerial('AGY', 'Código atualizado pelo Antigravity! Recarregando tela após a fala...', 'warn');
@@ -2136,7 +2135,7 @@ Personalidade e jeito de falar:
         } else {
           heardLine.textContent = 'Claudinho acordado! (diga "vai dormir" para pausar)';
           replyLine.textContent = 'Opa, bão? Acordei, pode desembolar aí que eu tô ouvindo!';
-          speakText('Opa, bão? Acordei! Pode falar comigo, sô.');
+          speakText('Opa, bão? Acordei! Pode falar comigo.');
         }
       } else {
         logSerial('ESP-SR', `Dormindo — ignorado (sem "Claudinho"): "${clean}"`, 'sys');
