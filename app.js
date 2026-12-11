@@ -1777,11 +1777,16 @@
     replyLine.textContent = 'Pensando...';
     logSerial(source, `Prompt recebido: "${clean}"`, 'info');
 
-    // "Antigravity, ..." -> manda a tarefa para o Antigravity no PC
-    const agMatch = clean.match(/^(?:(?:ei|claudinho)[\s,]+)*anti\s*-?\s*gravi(?:ty|dade|ti)\b[\s,:.!-]*/i);
-    if (agMatch) {
+    // Qualquer pedido mencionando Antigravity ("Antigravity, ...", "Pede pro Antigravity...", "Usa o Antigravit...") -> manda para o Hub no PC
+    const hasAntigravity = /\banti\s*-?\s*gravit(?:y|i|e)?\b|\banti\s*-?\s*gravidade\b|\bagy\b/i.test(clean);
+    if (hasAntigravity) {
+      const tarefa = clean
+        .replace(/^(?:(?:ei|oi|ok|fala|claudinho)[\s,:.!-]*)+/i, '')
+        .replace(/(?:pede|peça|manda|mande|fala|fale|pergunta|pergunte|chama|chame|usa|use|envia|envie|passa|passe)\s+(?:pro|para\s+o|ao|o|para)?\s*(?:anti\s*-?\s*gravit(?:y|i|e)?|anti\s*-?\s*gravidade|agy)\s*(?:para|pra|que)?\s*/i, '')
+        .replace(/^(?:anti\s*-?\s*gravit(?:y|i|e)?|anti\s*-?\s*gravidade|agy)[\s,:.!-]*/i, '')
+        .trim() || clean;
       try {
-        await sendToAntigravity(clean.slice(agMatch[0].length).trim() || clean);
+        await sendToAntigravity(tarefa);
       } finally {
         isProcessingAI = false;
       }
