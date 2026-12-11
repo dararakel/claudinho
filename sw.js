@@ -1,4 +1,4 @@
-const CACHE_NAME = 'claudinho-pwa-v1';
+const CACHE_NAME = 'claudinho-pwa-v2';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (event) => {

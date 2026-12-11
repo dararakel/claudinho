@@ -20,16 +20,32 @@
     } catch (_) {}
   }
 
-  // Fullscreen Pure-Black Eyes Mode (Ideal for Galaxy J7 Prime / Mobile PWA)
+  // Fullscreen Pure-Black Eyes Mode + Top-Right Gear Drawer (Default on PWA / GitHub Pages / Mobile!)
   const btnFullscreenEyes = document.getElementById('btnFullscreenEyes');
-  const btnExitFullscreen = document.getElementById('btnExitFullscreen');
+  const btnGearToggle = document.getElementById('btnGearToggle');
+  const isStandalonePWA =
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true;
+  const isMobileScreen = window.innerWidth <= 820;
 
-  function setEyesFullscreen(enable) {
+  let eyesOnlyMode = false;
+
+  function setEyesFullscreen(enable, triggerNativeFs = false) {
+    eyesOnlyMode = enable;
     document.body.classList.toggle('eyes-fullscreen', enable);
-    if (btnExitFullscreen) btnExitFullscreen.classList.toggle('hidden', !enable);
+    document.body.classList.toggle('pwa-settings-open', !enable && (IS_STATIC_HOST || isStandalonePWA || isMobileScreen));
+
+    if (btnGearToggle) {
+      const showGear = enable || IS_STATIC_HOST || isStandalonePWA || isMobileScreen;
+      btnGearToggle.classList.toggle('hidden', !showGear);
+      btnGearToggle.innerHTML = enable ? '&#9881;' : '&times;';
+      btnGearToggle.title = enable ? 'Abrir configurações e informações' : 'Voltar para tela limpa (só olhinhos)';
+    }
+
     if (enable) {
       requestWakeLock();
-      if (document.documentElement.requestFullscreen) {
+      if (triggerNativeFs && document.documentElement.requestFullscreen) {
         document.documentElement.requestFullscreen().catch(() => {});
       }
     } else if (document.fullscreenElement && document.exitFullscreen) {
@@ -37,14 +53,17 @@
     }
   }
 
-  if (btnFullscreenEyes) btnFullscreenEyes.addEventListener('click', () => setEyesFullscreen(true));
-  if (btnExitFullscreen) btnExitFullscreen.addEventListener('click', () => setEyesFullscreen(false));
-  document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement && document.body.classList.contains('eyes-fullscreen')) {
-      document.body.classList.remove('eyes-fullscreen');
-      if (btnExitFullscreen) btnExitFullscreen.classList.add('hidden');
-    }
-  });
+  if (btnFullscreenEyes) btnFullscreenEyes.addEventListener('click', () => setEyesFullscreen(true, true));
+  if (btnGearToggle) {
+    btnGearToggle.addEventListener('click', () => {
+      setEyesFullscreen(!eyesOnlyMode, false);
+    });
+  }
+
+  // On PWA / GitHub Pages / Mobile, start directly with ONLY the 2 eyes + top-right gear!
+  if (IS_STATIC_HOST || isStandalonePWA || isMobileScreen) {
+    setEyesFullscreen(true, false);
+  }
 
   // DOM Elements
   const amoledScreen = document.getElementById('amoledScreen');
@@ -604,7 +623,7 @@
     return a + (b - a) * t;
   }
 
-  function drawRoundedEye(cx, cy, w, h, radius, color, sleepyLid, tiltRad, happyAmt, isHeart, isSleepingEyes) {
+  function drawRoundedEye(cx, cy, w, h, radius, color, sleepyLid, tiltRad, happyAmt, isHeart, isSleepingEyes, angryCut = 0) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(tiltRad);
@@ -679,6 +698,28 @@
       ctx.fillStyle = '#000000';
       const lidH = eh * sleepyLid;
       ctx.fillRect(-ew / 2 - 6, -eh / 2 - 6, ew + 12, lidH + 6);
+    }
+
+    // Angry angled inner-brow eyelid cut (\  / shape in pure AMOLED black)
+    if (angryCut !== 0) {
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      if (angryCut > 0) {
+        // Left eye: cut slopes down toward the right (inner) side
+        ctx.moveTo(-ew / 2 - 8, -eh / 2 - 8);
+        ctx.lineTo(ew / 2 + 8, -eh / 2 - 8);
+        ctx.lineTo(ew / 2 + 8, -eh * 0.02);
+        ctx.lineTo(-ew / 2 - 8, -eh * 0.44);
+      } else {
+        // Right eye: cut slopes down toward the left (inner) side
+        ctx.moveTo(-ew / 2 - 8, -eh / 2 - 8);
+        ctx.lineTo(ew / 2 + 8, -eh / 2 - 8);
+        ctx.lineTo(ew / 2 + 8, -eh * 0.44);
+        ctx.lineTo(-ew / 2 - 8, -eh * 0.02);
+      }
+      ctx.closePath();
+      ctx.fill();
     }
 
     ctx.restore();
@@ -822,6 +863,13 @@
       tTiltL = -0.14;
       tTiltR = 0.08;
       eyeColor = '#fb923c';
+    } else if (expr === 'angry') {
+      tLW = 76; tRW = 76;
+      tLH = 82; tRH = 82;
+      tTiltL = 0.1;
+      tTiltR = -0.1;
+      tBounce = Math.sin(phase * 7.5) * 2.5;
+      eyeColor = '#ff2a4b';
     }
 
     // Smooth interpolation
@@ -850,8 +898,9 @@
     const curLH = eyeState.leftH * blinkScale;
     const curRH = eyeState.rightH * blinkScale;
 
-    drawRoundedEye(leftX, centerY, eyeState.leftW, curLH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltLeft, eyeState.happyCurve, isHeart, isAsleep);
-    drawRoundedEye(rightX, centerY, eyeState.rightW, curRH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltRight, eyeState.happyCurve, isHeart, isAsleep);
+    const isAngry = !isAsleep && expr === 'angry';
+    drawRoundedEye(leftX, centerY, eyeState.leftW, curLH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltLeft, eyeState.happyCurve, isHeart, isAsleep, isAngry ? 1 : 0);
+    drawRoundedEye(rightX, centerY, eyeState.rightW, curRH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltRight, eyeState.happyCurve, isHeart, isAsleep, isAngry ? -1 : 0);
   }
   drawFace();
 
@@ -954,7 +1003,7 @@
     const startMs = Date.now();
     const groqKey = hasGroqKey();
     const nowStr = new Date().toLocaleString('pt-BR');
-    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA fofo com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32. Responda em português do Brasil, de forma natural e curta (1 a 3 frases), sem markdown. Para mudar sua expressão, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, normal). Hora local: ${nowStr}.`;
+    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA fofo com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32. Responda em português do Brasil, de forma natural e curta (1 a 3 frases), sem markdown. Para mudar sua expressão, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal). Hora local: ${nowStr}.`;
     const messages = [{ role: 'system', content: sysPrompt }, ...staticHistory.slice(-10), { role: 'user', content: clean }];
 
     let rawReply = '';
@@ -1048,7 +1097,8 @@
       }
       logSerial('HTTP', `POST /api/chat 200 OK (${data.latencyMs || 0}ms) -> ${data.provider || 'IA'}`, 'ai');
 
-      // Execute hardware & face expression commands returned by Muse
+      // Execute hardware & face expression commands returned by Claudinho
+      let shouldReloadAfterSpeech = false;
       if (Array.isArray(data.commands)) {
         data.commands.forEach((cmd) => {
           if (cmd.action === 'mood' && cmd.mood) {
@@ -1060,12 +1110,18 @@
             setBrightness(cmd.value);
             logSerial('AMOLED', `Brilho ajustado pela IA para ${cmd.value}%`, 'warn');
           } else if (cmd.action === 'timer' && cmd.seconds) {
-            startBoardTimer(cmd.seconds, cmd.label || 'Muse');
+            startBoardTimer(cmd.seconds, cmd.label || 'Claudinho');
+          } else if (cmd.action === 'reload') {
+            shouldReloadAfterSpeech = true;
+            logSerial('AGY', 'Código atualizado pelo Antigravity! Recarregando tela após a fala...', 'warn');
           }
         });
       }
 
-      speakText(reply);
+      await speakText(reply);
+      if (shouldReloadAfterSpeech) {
+        setTimeout(() => window.location.reload(), 900);
+      }
     } catch (err) {
       replyLine.textContent = 'Erro ao conectar no servidor de IA.';
       logSerial('HTTP', `Falha na IA: ${err.message}`, 'err');
