@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1415';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1706';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -178,7 +178,9 @@
       resumindoMemoria = false;
     }
   }
-  let cachedStaticGroqModel = null;
+  let cachedStaticGroqModel = (() => {
+    try { return localStorage.getItem('claudinho_groq_model') || 'openai/gpt-oss-120b'; } catch (_) { return 'openai/gpt-oss-120b'; }
+  })();
 
   // Register PWA Service Worker & auto-reload when a new version activates
   if ('serviceWorker' in navigator) {
@@ -2085,13 +2087,18 @@ Personalidade e jeito de falar:
         const mData = mRes.ok ? await mRes.json() : { data: [] };
         const ids = (mData.data || []).map((m) => m.id);
         const prefs = ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
-        cachedStaticGroqModel = prefs.find((p) => ids.includes(p)) || ids.find((id) => !/whisper|tts|guard|orpheus|embed/i.test(id)) || 'llama-3.1-8b-instant';
+        cachedStaticGroqModel = prefs.find((p) => ids.includes(p)) || ids.find((id) => !/whisper|tts|guard|orpheus|embed/i.test(id)) || 'openai/gpt-oss-120b';
+        try { localStorage.setItem('claudinho_groq_model', cachedStaticGroqModel); } catch (_) {}
       }
       const gRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
-        body: JSON.stringify({ model: cachedStaticGroqModel, messages, temperature: 0.7, max_tokens: 400, ...opcoesGroq(cachedStaticGroqModel) }),
+        body: JSON.stringify({ model: cachedStaticGroqModel, messages, temperature: 0.7, max_tokens: 240, ...opcoesGroq(cachedStaticGroqModel) }),
       });
+      if (gRes.status === 404) {
+        cachedStaticGroqModel = null;
+        try { localStorage.removeItem('claudinho_groq_model'); } catch (_) {}
+      }
       if (!gRes.ok) throw new Error(`Groq HTTP ${gRes.status}`);
       const gData = await gRes.json();
       rawReply = gData?.choices?.[0]?.message?.content || '';
@@ -2548,7 +2555,8 @@ Personalidade e jeito de falar:
 
     const frameMs = (4096 / vadSampleRate) * 1000;
     const SPEECH_THRESHOLD = 0.018;
-    const SILENCE_COMMIT_MS = 1700; // espera mais para não cortar a frase quando ela faz uma pausa
+    const SILENCE_COMMIT_MS = 950; // resposta ~0,75s mais rápida sem cortar a frase
+    let silentFramesCount = 0;
 
     vadProcessor.onaudioprocess = (e) => {
       const readyForStt = Boolean(hasGroqKey() || whisperPipeline);
@@ -2571,22 +2579,28 @@ Personalidade e jeito de falar:
           heardLine.textContent = 'Ouvindo você falar...';
         }
         vadSilenceMs = 0;
+        silentFramesCount = 0;
         vadChunks.push(new Float32Array(input));
         if (vadChunks.length * frameMs > 12000) {
           const captured = vadChunks;
           vadChunks = [];
           vadSpeaking = false;
           vadSilenceMs = 0;
+          silentFramesCount = 0;
           processVadAudio(captured, vadSampleRate);
         }
       } else if (vadSpeaking) {
         vadChunks.push(new Float32Array(input));
+        silentFramesCount++;
         vadSilenceMs += frameMs;
         if (vadSilenceMs >= SILENCE_COMMIT_MS) {
-          const captured = vadChunks;
+          // Corta o excesso de silêncio final (mantém só ~160ms de margem) para WAV menor e Whisper mais rápido
+          const trimCount = Math.max(0, silentFramesCount - 2);
+          const captured = trimCount > 0 ? vadChunks.slice(0, Math.max(1, vadChunks.length - trimCount)) : vadChunks;
           vadChunks = [];
           vadSpeaking = false;
           vadSilenceMs = 0;
+          silentFramesCount = 0;
           processVadAudio(captured, vadSampleRate);
         }
       }
