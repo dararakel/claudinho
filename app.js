@@ -410,6 +410,88 @@
   }
   syncProviderUI();
 
+  // ===== Antigravity no PC (hub) — campos na engrenagem =====
+  function criarCampoHub(id, placeholder, chave, tipo) {
+    if (!aiApiKey || document.getElementById(id)) return;
+    const inp = document.createElement('input');
+    inp.id = id;
+    inp.type = tipo;
+    inp.placeholder = placeholder;
+    inp.className = aiApiKey.className.replace('hidden', '').trim();
+    inp.style.display = 'block';
+    inp.style.marginTop = '6px';
+    inp.autocomplete = 'off';
+    inp.value = localStorage.getItem(chave) || '';
+    inp.addEventListener('input', () => localStorage.setItem(chave, inp.value.trim()));
+    const ref = document.getElementById('hubTokenInput') || document.getElementById('hubUrlInput') || aiApiKey;
+    ref.insertAdjacentElement('afterend', inp);
+  }
+  criarCampoHub('hubUrlInput', 'Endereço do PC (Antigravity) — https://....trycloudflare.com', 'claudinho_hub_url', 'url');
+  criarCampoHub('hubTokenInput', 'Token do PC (config.json do hub)', 'claudinho_hub_token', 'password');
+
+  async function sendToAntigravity(task) {
+    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
+    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
+    if (!base || !token) {
+      const msg = 'Para eu usar o Antigravity, coloque o endereço do PC e o token na engrenagem.';
+      replyLine.textContent = msg;
+      speakText(msg);
+      return;
+    }
+    replyLine.textContent = 'Mandei para o Antigravity no PC...';
+    logSerial('AGY', `Tarefa enviada ao Antigravity: "${task}"`, 'sys');
+    speakText('Mandei para o Antigravity no PC. Já te conto.');
+    const porAgente = {};
+    let ultimoAgente = '';
+    try {
+      const res = await fetch(base + '/api/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Token': token },
+        body: JSON.stringify({ text: task }),
+      });
+      if (res.status === 401) throw new Error('token');
+      if (res.status === 409) throw new Error('ocupado');
+      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const linha = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!linha) continue;
+          let ev;
+          try { ev = JSON.parse(linha); } catch (_) { continue; }
+          if (ev.type === 'status') {
+            replyLine.textContent = ev.data;
+            logSerial('AGY', ev.data, 'warn');
+          } else if (ev.type === 'text' && ev.agent) {
+            porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
+            ultimoAgente = ev.agent;
+          }
+        }
+      }
+      const bruto = (porAgente[ultimoAgente] || '').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
+      const resumo = bruto.length > 320 ? '...' + bruto.slice(-320) : bruto;
+      replyLine.textContent = resumo || 'O Antigravity terminou.';
+      logSerial('AGY', 'Tarefa concluída.', 'info');
+      await speakText(resumo ? 'O Antigravity terminou. ' + resumo : 'O Antigravity terminou a tarefa.');
+    } catch (err) {
+      const msg = err.message === 'token'
+        ? 'O token do PC está errado. Confira na engrenagem.'
+        : err.message === 'ocupado'
+          ? 'O Antigravity ainda está fazendo a tarefa anterior. Tenta de novo daqui a pouco.'
+          : 'Não consegui falar com o PC. Veja se o hub e o túnel estão ligados na Marola.';
+      replyLine.textContent = msg;
+      logSerial('AGY', `Falha: ${err.message}`, 'err');
+      await speakText(msg);
+    }
+  }
+
   // App State
   let uiState = 'idle'; // idle | listening | thinking | speaking
   let alwaysListening = false;
@@ -1148,6 +1230,17 @@
     heardLine.textContent = `Você: "${clean}"`;
     replyLine.textContent = 'Pensando...';
     logSerial(source, `Prompt recebido: "${clean}"`, 'info');
+
+    // "Antigravity, ..." -> manda a tarefa para o Antigravity no PC
+    const agMatch = clean.match(/^(?:(?:ei|claudinho)[\s,]+)*anti\s*-?\s*gravi(?:ty|dade|ti)\b[\s,:.!-]*/i);
+    if (agMatch) {
+      try {
+        await sendToAntigravity(clean.slice(agMatch[0].length).trim() || clean);
+      } finally {
+        isProcessingAI = false;
+      }
+      return;
+    }
 
     try {
       let data;
