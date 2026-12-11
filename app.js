@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1405';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1415';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -1991,6 +1991,7 @@ Personalidade e jeito de falar:
 - Fale em português do Brasil com jeitinho natural e gostoso de Goiânia! Use de forma espontânea e dosada expressões goianas como "uai, peraí...", "vou vê... peraí", "opa, bão?", "rapaiz...", "trem bão", "nó, que massa!", "beleza pura", "prontim", "cê", "tá bão?" — sem exagerar em toda palavra, soando como um amigo goiano de verdade, caloroso e parceiro.
 - Mantenha as respostas curtas e faladas naturalmente (1 a 3 frases), sem markdown, asteriscos ou listas.
 - Para mudar a expressão dos seus 2 olhinhos, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal).
+- PEDIDO CORTADO: se a frase dela parecer incompleta (termina no meio, com "do", "da", "pra", "e"...), NÃO mande nada para o Antigravity: pergunte só o que faltou. Ao mandar tarefa, escreva a tarefa completa, nunca com "...".
 - REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Uai, vou vê... peraí!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
 - CAMINHOS JÁ APRENDIDOS: ${atalhosParaPrompt()}
 - REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Bão, já tô fazendo~") e mande a tarefa direto para o Antigravity.
@@ -2461,7 +2462,7 @@ Personalidade e jeito de falar:
 
     const frameMs = (4096 / vadSampleRate) * 1000;
     const SPEECH_THRESHOLD = 0.018;
-    const SILENCE_COMMIT_MS = 850;
+    const SILENCE_COMMIT_MS = 1700; // espera mais para não cortar a frase quando ela faz uma pausa
 
     vadProcessor.onaudioprocess = (e) => {
       const readyForStt = Boolean(hasGroqKey() || whisperPipeline);
