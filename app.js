@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1305';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1315';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -783,8 +783,9 @@
           }
         }
       }
-      const bruto = (porAgente[ultimoAgente] || '').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
-      let resumo = bruto.length > 320 ? '...' + bruto.slice(-320) : bruto;
+      // A resposta final do Antigravity vem do hub como agente 'resposta' (lida da conversa dele)
+      const bruto = (porAgente.resposta || porAgente[ultimoAgente] || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
+      let resumo = bruto.length > 600 ? bruto.slice(0, 600).replace(/\s+\S*$/, '') + '...' : bruto;
       resumo = await traduzirSeIngles(resumo);
       isWorkingOnTask = false;
       // Wait gently if Claudinho is currently mid-sentence talking with the user
@@ -795,7 +796,7 @@
       }
       replyLine.textContent = resumo || 'Prontim! O Antigravity terminou esse trem.';
       logSerial('AGY', 'Tarefa concluída.', 'info');
-      await speakText(resumo ? 'Prontim! O Antigravity terminou: ' + resumo : 'Prontim! O Antigravity terminou a tarefa direitinho.');
+      await speakText(resumo ? 'O Antigravity respondeu: ' + resumo : 'O Antigravity terminou, mas não mandou resposta. Quer que eu pergunte de novo?');
     } catch (err) {
       isWorkingOnTask = false;
       const msg = err.message === 'token'
