@@ -10,7 +10,7 @@
   <title>Claudinho — Simulador ESP32-S3 AMOLED 1.75"</title>
   <link rel="manifest" href="./manifest.json?v=5" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg?v=5" />
-  <link rel="stylesheet" href="./style.css?v=20261211-1515" />
+  <link rel="stylesheet" href="./style.css?v=20261211-1530" />
   <style id="pwa-limpo">
     /* Nunca rolar para os lados */
     html, body { max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
@@ -271,11 +271,39 @@
               placeholder="Cole sua chave gratuita do Groq (gsk_...) — salva automaticamente"
             />
             <select id="voiceSelect" title="Voz Neural Natural (PT-BR)">
+            <optgroup label="Microsoft (grátis, sem chave)">
               <option value="pt-BR-AntonioNeural" selected>Voz Neural: Antônio (Masculina Natural PT-BR)</option>
               <option value="pt-BR-FabioNeural">Voz Neural: Fábio (Jovem PT-BR)</option>
               <option value="pt-BR-JulioNeural">Voz Neural: Júlio (Grave PT-BR)</option>
               <option value="pt-BR-ThalitaMultilingualNeural">Voz Neural: Thalita (Feminina Natural PT-BR)</option>
               <option value="pt-BR-FranciscaNeural">Voz Neural: Francisca (Suave PT-BR)</option>
+            </optgroup>
+            <optgroup label="Google Chirp 3 HD (precisa da chave do Google no PC)">
+              <option value="google:pt-BR-Chirp3-HD-Charon">Google: Charon (masculina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Fenrir">Google: Fenrir (masculina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Orus">Google: Orus (masculina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Puck">Google: Puck (masculina, animada)</option>
+              <option value="google:pt-BR-Chirp3-HD-Achird">Google: Achird (masculina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Iapetus">Google: Iapetus (masculina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Umbriel">Google: Umbriel (masculina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Algenib">Google: Algenib (masculina, grave)</option>
+              <option value="google:pt-BR-Chirp3-HD-Kore">Google: Kore (feminina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Aoede">Google: Aoede (feminina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Leda">Google: Leda (feminina, jovem)</option>
+              <option value="google:pt-BR-Chirp3-HD-Zephyr">Google: Zephyr (feminina, animada)</option>
+              <option value="google:pt-BR-Chirp3-HD-Despina">Google: Despina (feminina)</option>
+              <option value="google:pt-BR-Chirp3-HD-Sulafat">Google: Sulafat (feminina, calorosa)</option>
+            </optgroup>
+            <optgroup label="Google Gemini (mais natural, limite grátis pequeno)">
+              <option value="gemini:Charon">Gemini: Charon (masculina)</option>
+              <option value="gemini:Puck">Gemini: Puck (masculina, animada)</option>
+              <option value="gemini:Fenrir">Gemini: Fenrir (masculina)</option>
+              <option value="gemini:Orus">Gemini: Orus (masculina)</option>
+              <option value="gemini:Kore">Gemini: Kore (feminina)</option>
+              <option value="gemini:Aoede">Gemini: Aoede (feminina)</option>
+              <option value="gemini:Leda">Gemini: Leda (feminina, jovem)</option>
+              <option value="gemini:Zephyr">Gemini: Zephyr (feminina, animada)</option>
+            </optgroup>
             </select>
             <div class="browser-mic-note" id="aiKeyHelp">
               Pegue sua chave 100% gratuita em <a href="https://console.groq.com/keys" target="_blank" style="color:#38bdf8;">console.groq.com/keys</a> (sem cartão). Enquanto estiver vazia, usa Pollinations grátis como reserva.
@@ -328,6 +356,6 @@
     </main>
   </div>
 
-  <script src="./app.js?v=20261211-1515"></script>
+  <script src="./app.js?v=20261211-1530"></script>
 </body>
 </html>

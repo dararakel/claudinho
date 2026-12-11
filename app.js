@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1515';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1530';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -612,6 +612,7 @@
   }
   criarCampoHub('hubUrlInput', 'Endereço do PC (Antigravity) — https://....trycloudflare.com', 'claudinho_hub_url', 'url');
   criarCampoHub('hubTokenInput', 'Token do PC (config.json do hub)', 'claudinho_hub_token', 'password');
+  criarCampoHub('googleChaveInput', 'Chave do Google para as vozes do Google (fica só no PC)', 'claudinho_google_chave_tmp', 'password');
   chaveMemoria();
   criarCampoHub('memChaveInput', 'Chave da memória (use a mesma em outro aparelho)', 'claudinho_nuvem_chave', 'text');
   (() => {
@@ -703,6 +704,29 @@
       if (/token/.test(e.message)) throw e;
       return 'Salvo ✓ (PC desligado ou túnel fechado agora)';
     }
+  });
+
+  // Chave do Google: vai direto para o PC (config.json do hub); não fica guardada no aparelho
+  (() => {
+    const g = document.getElementById('googleChaveInput');
+    if (g) { g.value = ''; localStorage.removeItem('claudinho_google_chave_tmp'); g.addEventListener('input', () => localStorage.removeItem('claudinho_google_chave_tmp')); }
+  })();
+  botaoSalvar(document.getElementById('googleChaveInput'), async (valor) => {
+    localStorage.removeItem('claudinho_google_chave_tmp');
+    const base = (localStorage.getItem('claudinho_hub_url') || '').replace(/\/+$/, '');
+    const token = localStorage.getItem('claudinho_hub_token') || '';
+    if (!base || !token) throw new Error('Salve primeiro o endereço e o token do PC');
+    const r = await fetch(base + '/api/google-chave', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': token }, body: JSON.stringify({ chave: valor }) });
+    if (r.status === 401) throw new Error('O PC recusou o token');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error('O PC não conseguiu salvar (' + (d.error || r.status) + ')');
+    const campo = document.getElementById('googleChaveInput');
+    if (campo) campo.value = '';
+    if (!valor) return 'Chave do Google apagada do PC ✓';
+    if (d.cloud && d.gemini) return 'Salvo no PC ✓ — vozes Google e Gemini funcionando';
+    if (d.cloud) return 'Salvo no PC ✓ — vozes Google funcionando (Gemini: ' + String(d.erroGemini || 'indisponível').slice(0, 80) + ')';
+    if (d.gemini) return 'Salvo no PC ✓ — vozes Gemini funcionando (Google Cloud: ' + String(d.erroCloud || 'indisponível').slice(0, 80) + ')';
+    throw new Error('Salvo no PC, mas o Google recusou: ' + String(d.erroCloud || d.erroGemini || '').slice(0, 120));
   });
 
   // Chave da memória (Supabase): salva e carrega a memória dessa chave
@@ -2020,7 +2044,8 @@
     const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
     const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
     if (!base || !token) return false;
-    const partes = partirFala(texto);
+    // Gemini tem limite pequeno de pedidos: manda a fala inteira de uma vez
+    const partes = /^gemini:/.test(voz || '') ? [String(texto || '')] : partirFala(texto);
     // pede o áudio da primeira parte; se falhar aqui, cai na voz reserva como antes
     let proximo = pedirAudioNeural(base, token, partes[0], voz);
     logSerial('ES8311', `Voz Neural (${voz || 'pt-BR-AntonioNeural'}) vinda do PC${partes.length > 1 ? ` em ${partes.length} partes` : ''}`, 'sys');
