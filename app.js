@@ -685,6 +685,24 @@
     return 'Salvo ✓ — memória sincronizada';
   });
 
+  // Endereço salvo da TV Box da casa (ADB na rede local)
+  const TV_BOX_CONFIG = {
+    name: 'TV Box (MALLAT MX9 / rk322x_box)',
+    ip: '192.168.1.87',
+    port: 5555,
+    adbAddress: '192.168.1.87:5555',
+    mac: '58-04-54-a6-7a-15',
+    adbPath: 'C:\\Users\\User\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe',
+  };
+
+  function anexarContextoBox(task) {
+    if (!/\b(?:tv\s*box|tvbox|box|adb|zuxo)\b/i.test(task)) return task;
+    if (task.includes(TV_BOX_CONFIG.adbAddress)) return task;
+    return `${task}\n\n[TV BOX SALVA NO CLAUDINHO]: Endereço ADB ${TV_BOX_CONFIG.adbAddress} (IP ${TV_BOX_CONFIG.ip}, MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Binário ADB: ${TV_BOX_CONFIG.adbPath}. Atenção: a box aceita apenas 1 conexão ADB por vez; sempre desconecte (adb disconnect ${TV_BOX_CONFIG.adbAddress} e adb kill-server) ao terminar.`;
+  }
+
+  let isWorkingOnTask = false;
+
   async function sendToAntigravity(task) {
     const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
     const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
@@ -694,6 +712,9 @@
       speakText(msg);
       return;
     }
+    const taskFinal = anexarContextoBox(task);
+    isWorkingOnTask = true;
+    setUIState('thinking');
     replyLine.textContent = 'Mandei para o Antigravity no PC...';
     logSerial('AGY', `Tarefa enviada ao Antigravity: "${task}"`, 'sys');
     speakText('Mandei para o Antigravity no PC. Já te conto.');
@@ -703,7 +724,7 @@
       const res = await fetch(base + '/api/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Token': token },
-        body: JSON.stringify({ text: task }),
+        body: JSON.stringify({ text: taskFinal }),
       });
       if (res.status === 401) throw new Error('token');
       if (res.status === 409) throw new Error('ocupado');
@@ -733,10 +754,12 @@
       }
       const bruto = (porAgente[ultimoAgente] || '').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
       const resumo = bruto.length > 320 ? '...' + bruto.slice(-320) : bruto;
+      isWorkingOnTask = false;
       replyLine.textContent = resumo || 'O Antigravity terminou.';
       logSerial('AGY', 'Tarefa concluída.', 'info');
       await speakText(resumo ? 'O Antigravity terminou. ' + resumo : 'O Antigravity terminou a tarefa.');
     } catch (err) {
+      isWorkingOnTask = false;
       const msg = err.message === 'token'
         ? 'O token do PC está errado. Confira na engrenagem.'
         : err.message === 'ocupado'
@@ -745,6 +768,8 @@
       replyLine.textContent = msg;
       logSerial('AGY', `Falha: ${err.message}`, 'err');
       await speakText(msg);
+    } finally {
+      isWorkingOnTask = false;
     }
   }
 
@@ -1115,11 +1140,15 @@
       eyeState.blink = lerp(eyeState.blink, 0, 0.25);
     }
 
+    // Determine if Claudinho is actively working (thinking / Antigravity / Kaggle)
+    const isWorking = !screenSleeping && (expr === 'thinking' || isWorkingOnTask);
+
     // Idle random glance if user isn't moving cursor on the screen
     if (!pointerHovering) {
-      if (expr === 'thinking') {
-        eyeState.targetLookX = Math.sin(phase * 0.9) * 14;
-        eyeState.targetLookY = -10;
+      if (isWorking) {
+        // Scanning code on the laptop screen below
+        eyeState.targetLookX = Math.sin(phase * 1.15) * 14;
+        eyeState.targetLookY = 5;
       } else if (now >= nextGlanceAt) {
         if (Math.random() < 0.45) {
           eyeState.targetLookX = 0;
@@ -1135,7 +1164,7 @@
     // Determine if Claudinho should display the cute sleeping animation
     const isAsleep =
       screenSleeping ||
-      (alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride);
+      (!isWorking && alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride);
 
     // Target parameters per expression (full circular AMOLED 384x384)
     let tLW = 68, tRW = 68, tLH = 92, tRH = 92;
@@ -1153,6 +1182,12 @@
       eyeColor = '#6366f1';
       eyeState.targetLookX = 0;
       eyeState.targetLookY = 4;
+    } else if (isWorking) {
+      tLW = 60; tRW = 60;
+      tLH = 62; tRH = 66;
+      tSleepy = 0.16;
+      tBounce = Math.sin(phase * 2.2) * 2.5;
+      eyeColor = '#c084fc';
     } else if (expr === 'listening') {
       tLW = 72 + micLevel * 18;
       tRW = 72 + micLevel * 18;
@@ -1227,8 +1262,9 @@
     const h = orbCanvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const centerY = h / 2 + eyeState.bounceY + eyeState.lookY;
-    const eyeSpacing = 74;
+    const baseCenterY = isWorking ? h * 0.41 : h / 2;
+    const centerY = baseCenterY + eyeState.bounceY + eyeState.lookY;
+    const eyeSpacing = isWorking ? 64 : 74;
     const leftX = w / 2 - eyeSpacing + eyeState.lookX;
     const rightX = w / 2 + eyeSpacing + eyeState.lookX;
 
@@ -1236,14 +1272,123 @@
     const curLH = eyeState.leftH * blinkScale;
     const curRH = eyeState.rightH * blinkScale;
 
-    const isAngry = !isAsleep && expr === 'angry';
+    const isAngry = !isAsleep && !isWorking && expr === 'angry';
     drawRoundedEye(leftX, centerY, eyeState.leftW, curLH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltLeft, eyeState.happyCurve, isHeart, isAsleep, isAngry ? 1 : 0);
     drawRoundedEye(rightX, centerY, eyeState.rightW, curRH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltRight, eyeState.happyCurve, isHeart, isAsleep, isAngry ? -1 : 0);
 
-    // Cute floating thought cloud whenever Claudinho is thinking!
-    if (!isAsleep && expr === 'thinking') {
-      drawThoughtCloud(w * 0.72, h * 0.22 + Math.sin(phase * 1.6) * 5, phase);
+    // Working animation: cute laptop with typing paws + floating thought cloud!
+    if (!isAsleep && isWorking) {
+      drawThoughtCloud(w * 0.72, h * 0.17 + Math.sin(phase * 1.6) * 4.5, phase);
+      drawWorkingLaptop(w * 0.5, h * 0.77, phase);
     }
+  }
+
+  function drawWorkingLaptop(cx, cy, t) {
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Soft cyan screen glow radiating upward
+    const screenGlow = ctx.createRadialGradient(0, -18, 8, 0, -24, 92);
+    screenGlow.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+    screenGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = screenGlow;
+    ctx.beginPath();
+    ctx.arc(0, -18, 92, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Laptop screen (open lid)
+    const lidW = 114;
+    const lidH = 66;
+    const lidY = -lidH - 4;
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = '#071426';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(-lidW / 2, lidY, lidW, lidH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Animated glowing code lines inside the laptop screen
+    ctx.shadowBlur = 6;
+    const lineColors = ['#38bdf8', '#c084fc', '#38f8a8', '#7dd3fc'];
+    for (let i = 0; i < 4; i++) {
+      const prog = ((t * 1.9 + i * 0.75) % 2.4) / 2.4;
+      const barW = 24 + Math.min(1, prog * 1.4) * (lidW - 44);
+      const y = lidY + 13 + i * 13;
+      ctx.fillStyle = lineColors[i % lineColors.length];
+      ctx.beginPath();
+      ctx.roundRect(-lidW / 2 + 12, y, barW, 5, 2.5);
+      ctx.fill();
+    }
+    // Blinking cursor on the last code line
+    if (Math.sin(t * 7) > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(lidW / 2 - 22, lidY + 51, 4, 7);
+    }
+
+    // Laptop keyboard base (trapezoid perspective)
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = '#0f2138';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-lidW / 2 - 2, -2);
+    ctx.lineTo(lidW / 2 + 2, -2);
+    ctx.lineTo(lidW / 2 + 26, 26);
+    ctx.lineTo(-lidW / 2 - 26, 26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Mini glowing keyboard key rows
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.35)';
+    for (let row = 0; row < 2; row++) {
+      const ky = 5 + row * 9;
+      const kw = 10;
+      for (let col = -4; col <= 4; col++) {
+        const kx = col * 13 - kw / 2;
+        ctx.beginPath();
+        ctx.roundRect(kx, ky, kw, 5, 1.5);
+        ctx.fill();
+      }
+    }
+
+    // Cute alternating typing hands/paws tapping the keyboard!
+    const leftTap = Math.max(0, Math.sin(t * 11));
+    const rightTap = Math.max(0, Math.sin(t * 11 + Math.PI));
+
+    // Tiny key-press spark flash when a paw lands
+    if (leftTap < 0.22) {
+      ctx.fillStyle = '#38f8a8';
+      ctx.beginPath();
+      ctx.arc(-28, 12, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (rightTap < 0.22) {
+      ctx.fillStyle = '#c084fc';
+      ctx.beginPath();
+      ctx.arc(28, 12, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Left paw
+    ctx.shadowColor = '#c084fc';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#e9d5ff';
+    ctx.beginPath();
+    ctx.ellipse(-30 + Math.sin(t * 5.5) * 4, 15 - leftTap * 12, 13, 9, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Right paw
+    ctx.beginPath();
+    ctx.ellipse(30 + Math.cos(t * 5.5) * 4, 15 - rightTap * 12, 13, 9, 0.18, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 
   function drawThoughtCloud(cx, cy, t) {
@@ -1705,7 +1850,7 @@
     const startMs = Date.now();
     const groqKey = semGroq ? '' : hasGroqKey();
     const nowStr = new Date().toLocaleString('pt-BR');
-    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA fofo com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32. Responda em português do Brasil, de forma natural e curta (1 a 3 frases), sem markdown. Para mudar sua expressão, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal). Hora local: ${nowStr}.`;
+    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA fofo com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32. Responda em português do Brasil, de forma natural e curta (1 a 3 frases), sem markdown. Para mudar sua expressão, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal). TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
     const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade.';
     const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-20), { role: 'user', content: clean }];
 
@@ -1777,9 +1922,15 @@
     replyLine.textContent = 'Pensando...';
     logSerial(source, `Prompt recebido: "${clean}"`, 'info');
 
-    // Qualquer pedido mencionando Antigravity ("Antigravity, ...", "Pede pro Antigravity...", "Usa o Antigravit...") -> manda para o Hub no PC
+    // Qualquer pedido mencionando Antigravity ("Antigravity, ...", "Pede pro Antigravity...", "Usa o Antigravit...") ou ação na TV Box (quando o hub do PC está configurado) -> manda para o Hub no PC
     const hasAntigravity = /\banti\s*-?\s*gravit(?:y|i|e)?\b|\banti\s*-?\s*gravidade\b|\bagy\b/i.test(clean);
-    if (hasAntigravity) {
+    const hasHubConfig = Boolean((localStorage.getItem('claudinho_hub_url') || '').trim() && (localStorage.getItem('claudinho_hub_token') || '').trim());
+    const asksBoxAction =
+      hasHubConfig &&
+      /\b(?:(?:na|da|a|pela|pra|para\s+a)\s+(?:tv\s*)?box|tv\s*box|tvbox)\b/i.test(clean) &&
+      /\b(abr[aei]|entr[ae]|conect|desconect|instal|desinstal|reinici|deslig|lig[ae]|limp|otimiz|rod[ae]|execut|mostr|verific|veja|v[eê]|olh|print|screenshot|captur|aument|diminu|abaix|sub[ae]|mut[ae]|paus|play|volt[ae]|apag|remov|atualiz|consert|corrig|arrum|configur|busc|procur|list[ae]|chequ|chec[ae]|test[ae]|mand[ae]|envi[ae]|digit[ae]|escrev|clic|apert|pression|zuxo|adb)\w*/i.test(clean) &&
+      !/\b(qual\s+[eé]\s+o\s+endere[cç]o|qual\s+o\s+ip)\b/i.test(clean);
+    if (hasAntigravity || asksBoxAction) {
       const tarefa = clean
         .replace(/^(?:(?:ei|oi|ok|fala|claudinho)[\s,:.!-]*)+/i, '')
         .replace(/(?:pede|peça|manda|mande|fala|fale|pergunta|pergunte|chama|chame|usa|use|envia|envie|passa|passe)\s+(?:pro|para\s+o|ao|o|para)?\s*(?:anti\s*-?\s*gravit(?:y|i|e)?|anti\s*-?\s*gravidade|agy)\s*(?:para|pra|que)?\s*/i, '')
