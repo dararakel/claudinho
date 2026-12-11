@@ -1233,6 +1233,41 @@
       if (p && p.catch) p.catch((e) => { limpar(); reject(e); });
     });
   }
+  function melhorVozPtBR() {
+    const vozes = window.speechSynthesis.getVoices().filter((v) => /^pt[-_]?br/i.test(v.lang) || /^pt/i.test(v.lang));
+    const nota = (v) => (/premium|enhanced|aprimorad|neural|natural/i.test(v.name) ? 10 : 0)
+      + (/pt[-_]br/i.test(v.lang) ? 5 : 0)
+      + (/luciana|felipe|francisca|antonio|google/i.test(v.name) ? 3 : 0)
+      + (v.localService ? 1 : 0);
+    return vozes.sort((a, b) => nota(b) - nota(a))[0] || null;
+  }
+  function falarVozSistemaIOS(texto) {
+    return new Promise((resolve) => {
+      let comecou = false;
+      let terminou = false;
+      const acabar = (ok) => { if (!terminou) { terminou = true; resolve(ok); } };
+      try {
+        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
+        const limpo = String(texto || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').replace(/[*_#`~]+/g, '').replace(/\s+/g, ' ').trim();
+        const u = new SpeechSynthesisUtterance(limpo || String(texto || ''));
+        u.lang = 'pt-BR';
+        u.volume = 1;
+        u.rate = 1.0;
+        u.pitch = 1.0;
+        const voz = melhorVozPtBR();
+        if (voz) u.voice = voz;
+        logSerial('ES8311', `Voz humanizada do iPhone (${voz ? voz.name : 'padrão'})`, 'sys');
+        u.onstart = () => { comecou = true; };
+        u.onend = () => acabar(comecou);
+        u.onerror = () => acabar(false);
+        window.speechSynthesis.speak(u);
+        setTimeout(() => { if (!comecou) { try { window.speechSynthesis.cancel(); } catch (_) {} acabar(false); } }, 2500);
+      } catch (_) {
+        acabar(false);
+      }
+    });
+  }
   async function falarPorAudioIOS(texto) {
     if (!iosPlayer) throw new Error('sem-player');
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
@@ -1342,6 +1377,15 @@
     } catch (err) {
       if (!IS_STATIC_HOST) {
         logSerial('ES8311', `Fallback TTS local (${err.message})`, 'warn');
+      }
+      if (IS_IOS && 'speechSynthesis' in window) {
+        // Primeiro a voz humanizada do iPhone (a que ela gosta); o MP3 só entra se ela não começar a falar
+        const falou = await falarVozSistemaIOS(text);
+        if (falou) {
+          if (isSpeaking) finishSpeaking();
+          return;
+        }
+        logSerial('ES8311', 'Voz do sistema não começou a falar; usando o áudio MP3 de reserva', 'warn');
       }
       if (IS_IOS) {
         try {
