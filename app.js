@@ -920,6 +920,30 @@
     }
   }
 
+  // Unlock Web Audio & SpeechSynthesis on first user tap (required by Android/iOS Chrome PWA!)
+  let speechUnlocked = false;
+  function unlockMobileAudio() {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    if (!speechUnlocked && 'speechSynthesis' in window) {
+      speechUnlocked = true;
+      try {
+        window.speechSynthesis.getVoices();
+        const u = new SpeechSynthesisUtterance('');
+        u.volume = 0;
+        u.lang = 'pt-BR';
+        window.speechSynthesis.speak(u);
+      } catch (_) {}
+    }
+  }
+  document.addEventListener('pointerdown', unlockMobileAudio, { passive: true });
+  document.addEventListener('touchstart', unlockMobileAudio, { passive: true });
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.getVoices();
+    window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+  }
+
   function finishSpeaking() {
     if (speakWatchdog) {
       clearTimeout(speakWatchdog);
@@ -986,13 +1010,42 @@
       };
       await audio.play();
     } catch (err) {
-      logSerial('ES8311', `Fallback TTS local (${err.message})`, 'warn');
+      if (!IS_STATIC_HOST) {
+        logSerial('ES8311', `Fallback TTS local (${err.message})`, 'warn');
+      }
       if ('speechSynthesis' in window) {
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = 'pt-BR';
-        utter.onend = () => finishSpeaking();
-        utter.onerror = () => finishSpeaking();
-        window.speechSynthesis.speak(utter);
+        try {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.resume();
+          const cleanSpeak = String(text || '')
+            .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+            .replace(/[*_#`~]+/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const utter = new SpeechSynthesisUtterance(cleanSpeak || text);
+          utter.lang = 'pt-BR';
+          utter.volume = 1.0;
+          utter.rate = 1.02;
+          utter.pitch = 1.0;
+
+          const voices = window.speechSynthesis.getVoices();
+          const ptVoice =
+            voices.find((v) => /pt[-_]br/i.test(v.lang) && /google|antonio|francisca|luciana|felipe/i.test(v.name)) ||
+            voices.find((v) => /pt[-_]br/i.test(v.lang)) ||
+            voices.find((v) => /^pt/i.test(v.lang));
+          if (ptVoice) utter.voice = ptVoice;
+
+          logSerial('ES8311', `Voz PWA PT-BR (${ptVoice ? ptVoice.name : 'padrão do sistema'})`, 'sys');
+          utter.onend = () => finishSpeaking();
+          utter.onerror = () => finishSpeaking();
+          // Tiny delay after cancel() fixes a known Android Chrome speechSynthesis silence bug
+          setTimeout(() => {
+            window.speechSynthesis.resume();
+            window.speechSynthesis.speak(utter);
+          }, 60);
+        } catch (_) {
+          finishSpeaking();
+        }
       } else {
         finishSpeaking();
       }
@@ -1445,8 +1498,12 @@
       }
     };
 
+    // Connect through a zero-gain node so Android does not route mic monitor to speaker or duck TTS!
+    const silentGain = audioCtx.createGain();
+    silentGain.gain.value = 0;
     source.connect(vadProcessor);
-    vadProcessor.connect(audioCtx.destination);
+    vadProcessor.connect(silentGain);
+    silentGain.connect(audioCtx.destination);
   }
 
   async function initMicVisualizer() {
