@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1215';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1250';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -104,6 +104,31 @@
     if (/gpt-oss/i.test(m)) return { reasoning_effort: 'low' };
     if (/qwen3/i.test(m)) return { reasoning_effort: 'none' };
     return {};
+  }
+
+  // Antigravity e Claude às vezes respondem em inglês: o Claudinho traduz antes de mostrar/falar
+  function pareceIngles(t) {
+    const p = String(t || '').toLowerCase().match(/[a-zà-ú']+/g) || [];
+    if (p.length < 4) return false;
+    const en = new Set(['the','and','is','are','was','were','to','of','in','it','this','that','with','for','you','i','have','has','be','not','on','created','updated','file','files','done','successfully','will','can','now','your','i\'ve','here','changes','added','fixed','running','error']);
+    const pt = new Set(['o','a','os','as','de','do','da','que','e','é','em','um','uma','para','com','não','foi','está','arquivo','pronto','você','cê','uai']);
+    let ne = 0, np = 0;
+    for (const w of p) { if (en.has(w)) ne++; if (pt.has(w)) np++; }
+    return ne >= 3 && ne > np * 1.5;
+  }
+  async function traduzirSeIngles(texto) {
+    if (!pareceIngles(texto)) return texto;
+    try {
+      const pt = await perguntarIA([
+        { role: 'system', content: 'Traduza para português do Brasil, de forma natural e curta. Responda só com a tradução, sem comentários. Mantenha nomes de arquivos, comandos e códigos como estão.' },
+        { role: 'user', content: String(texto) },
+      ], 500);
+      const limpo = String(pt || '').trim();
+      if (limpo) { logSerial('TRADUÇÃO', 'Resposta em inglês traduzida para português.', 'sys'); return limpo; }
+    } catch (err) {
+      logSerial('TRADUÇÃO', `Não consegui traduzir agora (${err.message}).`, 'warn');
+    }
+    return texto;
   }
 
   async function perguntarIA(messages, maxTokens) {
@@ -759,7 +784,8 @@
         }
       }
       const bruto = (porAgente[ultimoAgente] || '').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
-      const resumo = bruto.length > 320 ? '...' + bruto.slice(-320) : bruto;
+      let resumo = bruto.length > 320 ? '...' + bruto.slice(-320) : bruto;
+      resumo = await traduzirSeIngles(resumo);
       isWorkingOnTask = false;
       // Wait gently if Claudinho is currently mid-sentence talking with the user
       let waited = 0;
