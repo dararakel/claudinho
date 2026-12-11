@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1535';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1545';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -1228,6 +1228,8 @@
   let inConversation = false; // true after hearing "Claudinho", false after "vai dormir"
   let ttsEnabled = true;
   let screenSleeping = false;
+  let ultimaAtividadeMs = Date.now(); // última vez que ouviu, pensou ou falou (para dormir quando fica quieto)
+  const DORMIR_APOS_MS = 60000;
   let ledColor = '#38bdf8';
   let isProcessingAI = false;
   let isSpeaking = false;
@@ -1352,6 +1354,7 @@
   }
 
   function setUIState(next) {
+    if (next === 'thinking' || next === 'speaking') ultimaAtividadeMs = Date.now();
     uiState = next;
     const labels = {
       idle: 'EM ESPERA',
@@ -1609,10 +1612,13 @@
       }
     }
 
+    if (typeof micLevel === 'number' && micLevel > 0.3) ultimaAtividadeMs = Date.now(); // ouviu voz: acorda
     // Determine if Claudinho should display the cute sleeping animation
     const isAsleep =
       screenSleeping ||
-      (!isWorking && alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride);
+      (!isWorking && alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride) ||
+      // escuta contínua: depois de 1 minuto quietinho ele cochila (continua ouvindo e acorda na hora)
+      (!isWorking && listenMode === 'continuous' && !isSpeaking && !isProcessingAI && !moodOverride && uiState !== 'thinking' && uiState !== 'speaking' && Date.now() - ultimaAtividadeMs > DORMIR_APOS_MS);
 
     // Target parameters per expression (full circular AMOLED 384x384)
     let tLW = 68, tRW = 68, tLH = 92, tRH = 92;
@@ -2605,6 +2611,7 @@ Personalidade e jeito de falar:
   }
 
   function handleSpokenText(spoken, source) {
+    ultimaAtividadeMs = Date.now();
     const clean = spoken.trim();
     if (!clean || clean.length < 2) return;
     // Ignore Whisper non-speech hallucinations like [Música], (silêncio), etc.
