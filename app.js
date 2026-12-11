@@ -1195,9 +1195,6 @@
   let iosPlayerUnlocked = false;
   function destravarPlayerIOS() {
     if (!iosPlayer || iosPlayerUnlocked) return;
-    try {
-      if (navigator.audioSession) navigator.audioSession.type = 'playback';
-    } catch (_) {}
     iosPlayer.src = wavSilencioso();
     const p = iosPlayer.play();
     if (p && p.then) p.then(() => { iosPlayerUnlocked = true; }).catch(() => {});
@@ -1872,6 +1869,8 @@
       return true;
     }
     try {
+      // iPhone: a sessão de áudio precisa voltar ao normal antes de pedir o microfone
+      try { if (navigator.audioSession && navigator.audioSession.type !== 'auto') navigator.audioSession.type = 'auto'; } catch (_) {}
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const source = audioCtx.createMediaStreamSource(micStream);
