@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1340';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1350';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -748,6 +748,60 @@
     }
   }
 
+  // Vai buscando o andamento do job no PC até terminar; se a internet cair, continua tentando
+  async function acompanharJobAgy(base, token, jobId, tratar) {
+    let desde = 0;
+    let falhas = 0;
+    const inicio = Date.now();
+    for (;;) {
+      try {
+        const r = await fetch(`${base}/api/job?id=${encodeURIComponent(jobId)}&desde=${desde}`, { headers: { 'X-Token': token }, cache: 'no-store' });
+        if (r.status === 404) throw new Error('job-sumiu');
+        if (r.status === 401) throw new Error('token');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const d = await r.json();
+        for (const ev of d.eventos || []) { try { tratar(ev); } catch (_) {} }
+        desde = d.total;
+        falhas = 0;
+        if (d.estado === 'pronto') return;
+      } catch (err) {
+        if (err.message === 'job-sumiu' || err.message === 'token') throw err;
+        falhas++;
+        if (falhas === 3) logSerial('AGY', 'Sem conexão com o PC agora; continuo tentando...', 'warn');
+      }
+      if (Date.now() - inicio > 45 * 60000) throw new Error('demorou demais');
+      await new Promise((ok) => setTimeout(ok, falhas ? 4000 : 2000));
+    }
+  }
+
+  // Se o app foi fechado no meio de uma tarefa, ao abrir de novo ele busca a resposta que ficou no PC
+  async function retomarJobAgy() {
+    const jobId = (() => { try { return localStorage.getItem('claudinho_job_agy'); } catch (_) { return null; } })();
+    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
+    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
+    if (!jobId || !base || !token || isWorkingOnTask) return;
+    isWorkingOnTask = true;
+    const porAgente = {};
+    try {
+      logSerial('AGY', 'Retomando a tarefa do Antigravity que ficou em andamento...', 'sys');
+      await acompanharJobAgy(base, token, jobId, (ev) => {
+        if (ev.type === 'progresso') avisarProgressoAgy(ev.data);
+        else if (ev.type === 'text' && ev.agent) porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
+      });
+      let r = String(porAgente.resposta || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
+      if (r.length > 600) r = r.slice(0, 600).replace(/\s+\S*$/, '') + '...';
+      r = await traduzirSeIngles(r);
+      replyLine.textContent = r || 'O Antigravity terminou a tarefa anterior.';
+      await speakText(r ? 'Sobre a tarefa que você pediu antes, o Antigravity respondeu: ' + r : 'O Antigravity terminou a tarefa que você pediu antes.');
+    } catch (err) {
+      logSerial('AGY', `Não deu para retomar a tarefa (${err.message}).`, 'warn');
+    } finally {
+      isWorkingOnTask = false;
+      try { localStorage.removeItem('claudinho_job_agy'); } catch (_) {}
+    }
+  }
+  setTimeout(retomarJobAgy, 4000);
+
   async function sendToAntigravity(task) {
     passoAgy = 0;
     ultimoProgressoFalado = 0;
@@ -773,39 +827,29 @@
     const porAgente = {};
     let ultimoAgente = '';
     try {
-      const res = await fetch(base + '/api/send', {
+      // Tarefa vira um "job" no PC: se o iPhone cair ou o app fechar, o Antigravity continua e a resposta fica guardada
+      const resIni = await fetch(base + '/api/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Token': token },
-        body: JSON.stringify({ text: taskFinal }),
+        body: JSON.stringify({ text: taskFinal, job: true }),
       });
-      if (res.status === 401) throw new Error('token');
-      if (res.status === 409) throw new Error('ocupado');
-      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf('\n')) >= 0) {
-          const linha = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!linha) continue;
-          let ev;
-          try { ev = JSON.parse(linha); } catch (_) { continue; }
-          if (ev.type === 'status') {
-            replyLine.textContent = ev.data;
-            logSerial('AGY', ev.data, 'warn');
-          } else if (ev.type === 'progresso') {
-            avisarProgressoAgy(ev.data);
-          } else if (ev.type === 'text' && ev.agent) {
-            porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
-            ultimoAgente = ev.agent;
-          }
+      if (resIni.status === 401) throw new Error('token');
+      if (resIni.status === 409) throw new Error('ocupado');
+      if (!resIni.ok) throw new Error('HTTP ' + resIni.status);
+      const { id: jobId } = await resIni.json();
+      try { localStorage.setItem('claudinho_job_agy', jobId); } catch (_) {}
+      await acompanharJobAgy(base, token, jobId, (ev) => {
+        if (ev.type === 'status') {
+          replyLine.textContent = ev.data;
+          logSerial('AGY', ev.data, 'warn');
+        } else if (ev.type === 'progresso') {
+          avisarProgressoAgy(ev.data);
+        } else if (ev.type === 'text' && ev.agent) {
+          porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
+          ultimoAgente = ev.agent;
         }
-      }
+      });
+      try { localStorage.removeItem('claudinho_job_agy'); } catch (_) {}
       // A resposta final do Antigravity vem do hub como agente 'resposta' (lida da conversa dele)
       const bruto = (porAgente.resposta || porAgente[ultimoAgente] || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
       let resumo = bruto.length > 600 ? bruto.slice(0, 600).replace(/\s+\S*$/, '') + '...' : bruto;
