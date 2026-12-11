@@ -10,7 +10,7 @@
   <title>Claudinho — Simulador ESP32-S3 AMOLED 1.75"</title>
   <link rel="manifest" href="./manifest.json?v=5" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg?v=5" />
-  <link rel="stylesheet" href="./style.css?v=20261211-1405" />
+  <link rel="stylesheet" href="./style.css?v=20261211-1515" />
   <style id="pwa-limpo">
     /* Nunca rolar para os lados */
     html, body { max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
@@ -52,7 +52,8 @@
       document.body.classList.add('eyes-fullscreen');
     }
   </script>
-  <!-- Gear button (opens settings/info drawer in PWA / Fullscreen Eyes Mode) -->
+  <!-- Quick screenshot toggle & Gear button (opens settings/info drawer in PWA / Fullscreen Eyes Mode) -->
+  <button id="btnLastPrint" class="exit-fs-btn last-print-btn hidden" title="Ver ou tirar print da tela (substitui os olhos)">&#128247;</button>
   <button id="btnGearToggle" class="exit-fs-btn hidden" title="Configurações e informações do Claudinho">&#9881;</button>
   <div class="workbench">
     <!-- Top Header -->
@@ -102,10 +103,28 @@
 
           <!-- Brushed Aluminum Bezel -->
           <div class="aluminum-bezel">
-            <!-- 1.75" Round AMOLED 466x466 Screen (Pure Black + Only 2 Cute Eyes) -->
+            <!-- 1.75" Round AMOLED 466x466 Screen (Pure Black + 2 Cute Eyes, replaced by Screenshot when active) -->
             <div class="amoled-screen" id="amoledScreen">
               <div class="orb-wrap" id="orbTapZone" title="Toque nos olhinhos para fazer carinho ou interromper">
                 <canvas id="orbCanvas" width="384" height="384"></canvas>
+              </div>
+              <div id="eyesPrintView" class="eyes-print-view hidden" aria-label="Print da tela no lugar dos olhos">
+                <div class="eyes-print-top">
+                  <span id="printTitle" class="eyes-print-badge">Windows</span>
+                  <span id="printMeta" class="eyes-print-meta"></span>
+                </div>
+                <div id="printStage" class="eyes-print-stage">
+                  <div id="printLoading" class="print-loading hidden">Capturando tela...</div>
+                  <div id="printErr" class="print-err hidden"></div>
+                  <img id="printImg" class="print-img hidden" alt="Print da tela" />
+                </div>
+                <div class="eyes-print-actions">
+                  <button type="button" id="btnPrintPC" class="print-action-btn">Windows</button>
+                  <button type="button" id="btnPrintBox" class="print-action-btn">TV Box</button>
+                  <button type="button" id="btnPrintRefresh" class="print-action-btn" title="Atualizar print">&#8635;</button>
+                  <button type="button" id="btnPrintSave" class="print-action-btn">Salvar</button>
+                  <button type="button" id="btnPrintClose" class="print-action-btn print-action-close">Olhos</button>
+                </div>
               </div>
             </div>
           </div>
@@ -309,6 +328,6 @@
     </main>
   </div>
 
-  <script src="./app.js?v=20261211-1446"></script>
+  <script src="./app.js?v=20261211-1515"></script>
 </body>
 </html>

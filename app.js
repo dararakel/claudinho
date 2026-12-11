@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1415';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1515';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -225,6 +225,7 @@
       btnGearToggle.innerHTML = enable ? '&#9881;' : '&times;';
       btnGearToggle.title = enable ? 'Abrir configurações e informações' : 'Voltar para tela limpa (só olhinhos)';
     }
+    if (typeof atualizarBotaoPrintTopo === 'function') atualizarBotaoPrintTopo();
 
     if (enable) {
       requestWakeLock();
@@ -685,10 +686,12 @@
     const limpo = valor.replace(/\/+$/, '');
     if (limpo && !/^https:\/\//i.test(limpo)) throw new Error('O endereço precisa começar com https://');
     localStorage.setItem('claudinho_hub_url', limpo);
+    if (typeof atualizarBotaoPrintTopo === 'function') atualizarBotaoPrintTopo();
     return limpo ? 'Salvo ✓' : 'Endereço apagado ✓';
   });
   botaoSalvar(document.getElementById('hubTokenInput'), async (valor) => {
     localStorage.setItem('claudinho_hub_token', valor);
+    if (typeof atualizarBotaoPrintTopo === 'function') atualizarBotaoPrintTopo();
     const base = (localStorage.getItem('claudinho_hub_url') || '').replace(/\/+$/, '');
     if (!valor) return 'Token apagado ✓';
     if (!base) return 'Salvo ✓ (falta o endereço do PC)';
@@ -833,7 +836,7 @@
     passoAgy = 0;
     ultimoProgressoFalado = 0;
     if (isWorkingOnTask) {
-      const msg = 'O Antigravity ainda está trabalhando na tarefa anterior, mas você pode continuar conversando comigo enquanto isso.';
+      const msg = 'Uai, o Antigravity ainda tá mexendo na tarefa anterior! Mas cê pode ir conversando comigo enquanto isso.';
       replyLine.textContent = msg;
       speakText(msg);
       return;
@@ -848,9 +851,9 @@
     }
     const taskFinal = anexarContextoBox(task);
     isWorkingOnTask = true;
-    replyLine.textContent = 'Já mandei para o Antigravity no PC (você pode continuar conversando comigo).';
+    replyLine.textContent = 'Uai, vou vê... peraí! Mandei esse trem pro Antigravity no PC (pode ir conversando comigo).';
     logSerial('AGY', `Tarefa enviada ao Antigravity em segundo plano: "${task}"`, 'sys');
-    speakText('Já mandei para o Antigravity no PC. Pode ir conversando comigo enquanto ele trabalha!');
+    speakText('Uai, vou vê... peraí! Já mandei esse trem pro Antigravity lá no PC. Pode ir conversando comigo enquanto ele trabalha!');
     const porAgente = {};
     let ultimoAgente = '';
     try {
@@ -879,6 +882,7 @@
       try { localStorage.removeItem('claudinho_job_agy'); } catch (_) {}
       if (porAgente.atalho && !porAgente.resposta) porAgente.resposta = await resumirResultadoAtalho(porAgente.atalho);
       carregarAtalhos();
+      if (typeof checarPrintRecebidoAgora === 'function') checarPrintRecebidoAgora().catch(() => {});
       // A resposta final do Antigravity vem do hub como agente 'resposta' (lida da conversa dele)
       const bruto = (porAgente.resposta || porAgente[ultimoAgente] || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
       let resumo = bruto.length > 600 ? bruto.slice(0, 600).replace(/\s+\S*$/, '') + '...' : bruto;
@@ -890,7 +894,7 @@
         await new Promise((r) => setTimeout(r, 300));
         waited += 300;
       }
-      replyLine.textContent = resumo || 'Pronto! O Antigravity terminou a tarefa.';
+      replyLine.textContent = resumo || 'Prontim! O Antigravity terminou esse trem.';
       logSerial('AGY', 'Tarefa concluída.', 'info');
       await speakText(resumo ? 'O Antigravity respondeu: ' + resumo : 'O Antigravity terminou, mas não mandou resposta. Quer que eu pergunte de novo?');
     } catch (err) {
@@ -907,6 +911,290 @@
       isWorkingOnTask = false;
     }
   }
+
+  // ===== Prints da Tela (Windows e TV Box substituindo os olhos do Claudinho) =====
+  const btnLastPrint = document.getElementById('btnLastPrint');
+  const eyesPrintView = document.getElementById('eyesPrintView');
+  const printTitle = document.getElementById('printTitle');
+  const printMeta = document.getElementById('printMeta');
+  const printStage = document.getElementById('printStage');
+  const printLoading = document.getElementById('printLoading');
+  const printErr = document.getElementById('printErr');
+  const printImg = document.getElementById('printImg');
+  const btnPrintPC = document.getElementById('btnPrintPC');
+  const btnPrintBox = document.getElementById('btnPrintBox');
+  const btnPrintRefresh = document.getElementById('btnPrintRefresh');
+  const btnPrintSave = document.getElementById('btnPrintSave');
+  const btnPrintClose = document.getElementById('btnPrintClose');
+
+  let printAlvoAtual = 'pc';
+  let printBlobAtual = null;
+  let printUrlAtual = '';
+  let printMimeAtual = 'image/jpeg';
+  let printCarregando = false;
+  let ultimoPrintIdVisto = '';
+  let checandoPrintRemoto = false;
+
+  function nomeBonitoAlvo(alvo) {
+    return alvo === 'box' ? 'TV Box' : 'Windows';
+  }
+  function baseEHeadersPrint() {
+    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
+    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
+    if (IS_STATIC_HOST) {
+      return { ok: Boolean(base && token), base, headers: { 'X-Token': token } };
+    }
+    return { ok: true, base: '', headers: {} };
+  }
+  function temAcessoPrint() {
+    return baseEHeadersPrint().ok;
+  }
+  function printVisivel() {
+    return Boolean(eyesPrintView && !eyesPrintView.classList.contains('hidden'));
+  }
+  function atualizarBotaoPrintTopo() {
+    if (!btnLastPrint) return;
+    const aberto = printVisivel();
+    const mostrar = eyesOnlyMode && (temAcessoPrint() || Boolean(printUrlAtual) || aberto);
+    btnLastPrint.classList.toggle('hidden', !mostrar);
+    btnLastPrint.classList.toggle('print-active', aberto);
+    btnLastPrint.innerHTML = aberto ? '&#128064;' : '&#128247;';
+    btnLastPrint.title = aberto ? 'Voltar para os olhinhos' : 'Ver ou tirar print da tela (substitui os olhos)';
+  }
+  function atualizarBotoesAlvoPrint() {
+    if (btnPrintPC) btnPrintPC.classList.toggle('active', printAlvoAtual === 'pc');
+    if (btnPrintBox) btnPrintBox.classList.toggle('active', printAlvoAtual === 'box');
+    if (btnPrintRefresh) btnPrintRefresh.disabled = printCarregando;
+    if (btnPrintPC) btnPrintPC.disabled = printCarregando;
+    if (btnPrintBox) btnPrintBox.disabled = printCarregando;
+    if (btnPrintSave) btnPrintSave.disabled = printCarregando || !printBlobAtual;
+  }
+  function mostrarPrintNosOlhosBase(alvo) {
+    if (!eyesPrintView) return;
+    printAlvoAtual = alvo === 'box' ? 'box' : 'pc';
+    if (printTitle) printTitle.textContent = nomeBonitoAlvo(printAlvoAtual);
+    if (printStage) printStage.classList.remove('zoomed');
+    if (screenSleeping) setScreenSleep(false);
+    // Se estava nas configurações no celular, volta para a tela dos olhos para mostrar o print
+    if (document.body.classList.contains('pwa-settings-open')) {
+      setEyesFullscreen(true, false);
+    }
+    eyesPrintView.classList.remove('hidden');
+    if (amoledScreen) amoledScreen.classList.add('showing-print');
+    document.body.classList.add('showing-print');
+    atualizarBotoesAlvoPrint();
+    atualizarBotaoPrintTopo();
+  }
+  function fecharPrintOlhos() {
+    if (!eyesPrintView) return;
+    eyesPrintView.classList.add('hidden');
+    if (amoledScreen) amoledScreen.classList.remove('showing-print');
+    document.body.classList.remove('showing-print');
+    if (printStage) printStage.classList.remove('zoomed');
+    atualizarBotaoPrintTopo();
+  }
+  function exibirBlobPrintNosOlhos(blob, info = {}) {
+    const target = info.alvo === 'box' ? 'box' : 'pc';
+    const nomeAlvo = nomeBonitoAlvo(target);
+    if (info.id) ultimoPrintIdVisto = String(info.id);
+    if (printUrlAtual) { try { URL.revokeObjectURL(printUrlAtual); } catch (_) {} }
+    printBlobAtual = blob;
+    printMimeAtual = blob.type || info.mime || 'image/jpeg';
+    printUrlAtual = URL.createObjectURL(blob);
+    mostrarPrintNosOlhosBase(target);
+    const dataRef = info.time ? new Date(info.time) : new Date();
+    const hora = isNaN(dataRef.getTime())
+      ? new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      : dataRef.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const kb = Math.round(blob.size / 1024);
+    const prefixo = info.legenda ? `${info.legenda} • ` : '';
+    if (printMeta) printMeta.textContent = `${prefixo}${hora} • ${kb} KB (toque para zoom)`;
+    if (printImg) {
+      printImg.src = printUrlAtual;
+      printImg.classList.remove('hidden');
+    }
+    if (printLoading) printLoading.classList.add('hidden');
+    if (printErr) printErr.classList.add('hidden');
+    atualizarBotoesAlvoPrint();
+    atualizarBotaoPrintTopo();
+    logSerial('PRINT', `Print exibido no lugar dos olhos (${nomeAlvo}, ${kb} KB).`, 'info');
+  }
+  function alternarPrintNosOlhos() {
+    if (printVisivel()) {
+      fecharPrintOlhos();
+      return;
+    }
+    if (printUrlAtual && printImg) {
+      mostrarPrintNosOlhosBase(printAlvoAtual);
+      if (printLoading) printLoading.classList.add('hidden');
+      if (printErr) printErr.classList.add('hidden');
+      printImg.classList.remove('hidden');
+      atualizarBotoesAlvoPrint();
+    } else {
+      pedirPrintTela('pc', { falar: false });
+    }
+  }
+  async function salvarPrintAtual() {
+    if (!printBlobAtual) return;
+    const ext = printMimeAtual.includes('png') ? 'png' : 'jpg';
+    const carimbo = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const nome = `claudinho-print-${printAlvoAtual}-${carimbo}.${ext}`;
+    try {
+      const arquivo = new File([printBlobAtual], nome, { type: printMimeAtual });
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+        await navigator.share({ files: [arquivo], title: `Print da tela (${nomeBonitoAlvo(printAlvoAtual)})` });
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+    const a = document.createElement('a');
+    a.href = printUrlAtual;
+    a.download = nome;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  async function pedirPrintTela(alvo = 'pc', opcoes = {}) {
+    const target = alvo === 'box' ? 'box' : 'pc';
+    const nomeAlvo = nomeBonitoAlvo(target);
+    const falar = opcoes.falar !== false;
+    const silenciosoInicio = Boolean(opcoes.silenciosoInicio);
+
+    if (printCarregando) return;
+    const cfgPrint = baseEHeadersPrint();
+    if (!cfgPrint.ok) {
+      const msg = 'Para eu te mostrar prints da tela no lugar dos olhos, coloque o endereço do PC e o token na engrenagem.';
+      replyLine.textContent = msg;
+      if (falar) await speakText(msg);
+      return;
+    }
+
+    printCarregando = true;
+    mostrarPrintNosOlhosBase(target);
+    if (printMeta) printMeta.textContent = 'Capturando agora...';
+    if (printLoading) {
+      printLoading.textContent = target === 'box' ? 'Conectando na TV Box e capturando tela...' : 'Capturando tela do Windows...';
+      printLoading.classList.remove('hidden');
+    }
+    if (printErr) printErr.classList.add('hidden');
+    if (printImg) printImg.classList.add('hidden');
+    atualizarBotoesAlvoPrint();
+    logSerial('PRINT', `Solicitando print da tela (${nomeAlvo})...`, 'sys');
+
+    if (falar && !silenciosoInicio) {
+      replyLine.textContent = `Tô pegando o print da tela ${target === 'box' ? 'da TV Box' : 'do Windows'}, peraí...`;
+      speakText(`Uai, peraí, tô pegando o print da tela ${target === 'box' ? 'da TV Box' : 'do Windows'}!`);
+    }
+
+    try {
+      const url = `${cfgPrint.base}/api/screenshot?alvo=${encodeURIComponent(target)}&t=${Date.now()}`;
+      const r = await fetch(url, { method: 'GET', headers: cfgPrint.headers, cache: 'no-store' });
+      if (r.status === 401) throw new Error('token');
+      if (r.status === 404) throw new Error('hub-antigo');
+      if (!r.ok) {
+        const detalhe = await r.text().catch(() => '');
+        throw new Error(detalhe || `HTTP ${r.status}`);
+      }
+      const blob = await r.blob();
+      if (!blob || blob.size < 200) throw new Error('imagem vazia');
+      exibirBlobPrintNosOlhos(blob, {
+        alvo: r.headers.get('X-Screenshot-Target') || target,
+        time: r.headers.get('X-Screenshot-Time') || '',
+        id: r.headers.get('X-Screenshot-Id') || '',
+      });
+      setMood('happy', 5000);
+      if (falar) {
+        let esperou = 0;
+        while (isSpeaking && esperou < 6000) { await new Promise((ok) => setTimeout(ok, 200)); esperou += 200; }
+        const okMsg = target === 'box' ? 'Prontim! Coloquei a tela da TV Box aqui no lugar dos meus olhos.' : 'Prontim! Coloquei a tela do Windows aqui no lugar dos meus olhos.';
+        replyLine.textContent = okMsg;
+        await speakText(okMsg);
+      }
+    } catch (err) {
+      const msg = err.message === 'token'
+        ? 'O token do PC está errado. Confira na engrenagem.'
+        : err.message === 'hub-antigo'
+          ? 'O hub do PC ainda está na versão antiga sem prints. Reinicie o hub no PC.'
+          : `Não consegui tirar o print ${target === 'box' ? 'da TV Box' : 'do Windows'}: ${err.message}`;
+      if (printLoading) printLoading.classList.add('hidden');
+      if (printErr) {
+        printErr.textContent = msg;
+        printErr.classList.remove('hidden');
+      }
+      if (printMeta) printMeta.textContent = 'Falha ao capturar';
+      replyLine.textContent = msg;
+      logSerial('PRINT', `Erro: ${err.message}`, 'err');
+      if (falar) {
+        let esperou = 0;
+        while (isSpeaking && esperou < 6000) { await new Promise((ok) => setTimeout(ok, 200)); esperou += 200; }
+        await speakText(msg);
+      }
+    } finally {
+      printCarregando = false;
+      atualizarBotoesAlvoPrint();
+    }
+  }
+
+  // Recebimento automático de prints empurrados pelo PC / Hub / Antigravity (POST /api/screenshot/push)
+  async function checarPrintRecebidoAgora(opcoes = {}) {
+    if (checandoPrintRemoto || printCarregando) return;
+    const cfgPrint = baseEHeadersPrint();
+    if (!cfgPrint.ok) return;
+    checandoPrintRemoto = true;
+    try {
+      const qs = new URLSearchParams({ onlyPush: '1' });
+      if (ultimoPrintIdVisto && !opcoes.inicial) qs.set('after', ultimoPrintIdVisto);
+      const r = await fetch(`${cfgPrint.base}/api/screenshot/latest?${qs.toString()}`, {
+        method: 'GET',
+        headers: cfgPrint.headers,
+        cache: 'no-store',
+      });
+      if (r.status === 204 || !r.ok) return;
+      const meta = await r.json().catch(() => null);
+      if (!meta || !meta.id || meta.id === ultimoPrintIdVisto) return;
+      ultimoPrintIdVisto = String(meta.id);
+      const idadeMs = meta.time ? Date.now() - Date.parse(meta.time) : 0;
+      if (opcoes.inicial && idadeMs > 60000) return;
+      if (meta.cleared) {
+        if (printVisivel()) fecharPrintOlhos();
+        return;
+      }
+      const rImg = await fetch(`${cfgPrint.base}/api/screenshot/latest/image?id=${encodeURIComponent(meta.id)}&t=${Date.now()}`, {
+        method: 'GET',
+        headers: cfgPrint.headers,
+        cache: 'no-store',
+      });
+      if (!rImg.ok) return;
+      const blob = await rImg.blob();
+      if (!blob || blob.size < 200) return;
+      exibirBlobPrintNosOlhos(blob, {
+        alvo: meta.alvo || 'pc',
+        time: meta.time || '',
+        id: meta.id,
+        legenda: meta.legenda || '',
+      });
+      playChime(660, 0.08);
+    } catch (_) {
+      // silencioso: o hub pode estar offline temporariamente
+    } finally {
+      checandoPrintRemoto = false;
+    }
+  }
+
+  if (btnLastPrint) btnLastPrint.addEventListener('click', alternarPrintNosOlhos);
+  if (btnPrintClose) btnPrintClose.addEventListener('click', fecharPrintOlhos);
+  if (btnPrintRefresh) btnPrintRefresh.addEventListener('click', () => pedirPrintTela(printAlvoAtual, { falar: false }));
+  if (btnPrintPC) btnPrintPC.addEventListener('click', () => pedirPrintTela('pc', { falar: false }));
+  if (btnPrintBox) btnPrintBox.addEventListener('click', () => pedirPrintTela('box', { falar: false }));
+  if (btnPrintSave) btnPrintSave.addEventListener('click', salvarPrintAtual);
+  if (printImg) printImg.addEventListener('click', () => { if (printStage) printStage.classList.toggle('zoomed'); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && printVisivel()) fecharPrintOlhos(); });
+  atualizarBotaoPrintTopo();
+  setTimeout(() => checarPrintRecebidoAgora({ inicial: true }), 2200);
+  setInterval(() => {
+    if (!document.hidden && temAcessoPrint() && !printCarregando) checarPrintRecebidoAgora();
+  }, 4000);
 
   // App State
   let uiState = 'idle'; // idle | listening | thinking | speaking
@@ -1275,19 +1563,15 @@
       eyeState.blink = lerp(eyeState.blink, 0, 0.25);
     }
 
-    // Laptop working animation ONLY when Antigravity / Claude on PC is actively working!
-    const isWorkingAtPc = !screenSleeping && isWorkingOnTask && !isSpeaking && !moodOverride;
-    const isThinkingOnly = !screenSleeping && !isWorkingAtPc && expr === 'thinking';
+    // Determine if Claudinho is actively working (show laptop + thought cloud when thinking or while Antigravity runs in background and he's not speaking/reacting)
+    const isWorking = !screenSleeping && (expr === 'thinking' || (isWorkingOnTask && !isSpeaking && !moodOverride));
 
     // Idle random glance if user isn't moving cursor on the screen
     if (!pointerHovering) {
-      if (isWorkingAtPc) {
+      if (isWorking) {
         // Scanning code on the laptop screen below
         eyeState.targetLookX = Math.sin(phase * 1.15) * 14;
         eyeState.targetLookY = 5;
-      } else if (isThinkingOnly) {
-        eyeState.targetLookX = Math.sin(phase * 0.9) * 14;
-        eyeState.targetLookY = -10;
       } else if (now >= nextGlanceAt) {
         if (Math.random() < 0.45) {
           eyeState.targetLookX = 0;
@@ -1303,7 +1587,7 @@
     // Determine if Claudinho should display the cute sleeping animation
     const isAsleep =
       screenSleeping ||
-      (!isWorkingAtPc && !isThinkingOnly && alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride);
+      (!isWorking && alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride);
 
     // Target parameters per expression (full circular AMOLED 384x384)
     let tLW = 68, tRW = 68, tLH = 92, tRH = 92;
@@ -1321,7 +1605,7 @@
       eyeColor = '#3b82f6';
       eyeState.targetLookX = 0;
       eyeState.targetLookY = 4;
-    } else if (isWorkingAtPc) {
+    } else if (isWorking) {
       tLW = 60; tRW = 60;
       tLH = 62; tRH = 66;
       tSleepy = 0.16;
@@ -1401,9 +1685,9 @@
     const h = orbCanvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const baseCenterY = isWorkingAtPc ? h * 0.41 : h / 2;
+    const baseCenterY = isWorking ? h * 0.41 : h / 2;
     const centerY = baseCenterY + eyeState.bounceY + eyeState.lookY;
-    const eyeSpacing = isWorkingAtPc ? 64 : 74;
+    const eyeSpacing = isWorking ? 64 : 74;
     const leftX = w / 2 - eyeSpacing + eyeState.lookX;
     const rightX = w / 2 + eyeSpacing + eyeState.lookX;
 
@@ -1411,81 +1695,15 @@
     const curLH = eyeState.leftH * blinkScale;
     const curRH = eyeState.rightH * blinkScale;
 
-    const isAngry = !isAsleep && !isWorkingAtPc && expr === 'angry';
+    const isAngry = !isAsleep && !isWorking && expr === 'angry';
     drawRoundedEye(leftX, centerY, eyeState.leftW, curLH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltLeft, eyeState.happyCurve, isHeart, isAsleep, isAngry ? 1 : 0);
     drawRoundedEye(rightX, centerY, eyeState.rightW, curRH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltRight, eyeState.happyCurve, isHeart, isAsleep, isAngry ? -1 : 0);
 
-    // Sleeping animation: ONLY closed eyes + lowered breathing droplet + floating blue Zzz!
-    if (isAsleep) {
-      drawSleepDroplet(w / 2 + 10, centerY + 62, phase);
-      drawSleepZzz(w * 0.71, centerY - 26, phase);
-    } else if (isWorkingAtPc) {
-      // Laptop + thought cloud ONLY when Antigravity / Claude on PC is actively working!
+    // Working animation: cute laptop with typing paws + floating thought cloud!
+    if (!isAsleep && isWorking) {
       drawThoughtCloud(w * 0.72, h * 0.17 + Math.sin(phase * 1.6) * 4.5, phase);
       drawWorkingLaptop(w * 0.5, h * 0.77, phase);
-    } else if (isThinkingOnly) {
-      // Normal brief chat thinking: only thought cloud, no laptop
-      drawThoughtCloud(w * 0.72, h * 0.21 + Math.sin(phase * 1.6) * 4.5, phase);
     }
-  }
-
-  function drawSleepZzz(startX, startY, t) {
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (let i = 0; i < 3; i++) {
-      // Staggered 0..1 loop for each floating "Z"
-      const p = ((t * 0.22 + i * 0.33) % 1);
-      const x = startX + p * 36 + Math.sin(p * Math.PI * 2 + i) * 6;
-      const y = startY - p * 62;
-      const alpha = p < 0.2 ? p / 0.2 : p > 0.75 ? (1 - p) / 0.25 : 1;
-      const size = Math.round(14 + p * 16);
-
-      ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.92));
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = '#7dd3fc';
-      ctx.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
-      ctx.fillText('Z', x, y);
-    }
-    ctx.restore();
-  }
-
-  function drawSleepDroplet(cx, cy, t) {
-    ctx.save();
-    // Smooth slow breathing cycle (0..1): droplet inflates & rises, then deflates & lowers
-    const breath01 = (Math.sin(t * 0.55 - Math.PI / 2) + 1) / 2;
-    const scale = 0.55 + breath01 * 0.75;
-    const floatY = -breath01 * 14;
-    const tilt = 0.28;
-
-    ctx.translate(cx, cy + floatY);
-    ctx.rotate(tilt);
-    ctx.scale(scale, scale);
-
-    // Glowing translucent blue sleeping teardrop/bubble (no nose drawn)
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = 16;
-    ctx.fillStyle = 'rgba(125, 211, 252, 0.34)';
-    ctx.strokeStyle = '#7dd3fc';
-    ctx.lineWidth = 3;
-
-    ctx.beginPath();
-    ctx.moveTo(0, -18);
-    ctx.bezierCurveTo(16, -2, 22, 16, 0, 22);
-    ctx.bezierCurveTo(-22, 16, -16, -2, 0, -18);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Cute glossy specular highlight inside the droplet
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
-    ctx.beginPath();
-    ctx.ellipse(-6, 4, 3.2, 5.5, -0.35, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
   }
 
   function drawWorkingLaptop(cx, cy, t) {
@@ -1748,28 +1966,38 @@
       if (p && p.catch) p.catch((e) => { limpar(); reject(e); });
     });
   }
-  async function falarVozNeuralPeloPC(texto, voz) {
-    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
-    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
-    if (!base || !token) return false;
+  // Divide a fala em pedaços (frases) para a voz neural começar logo na primeira
+  function partirFala(texto) {
+    const frases = String(texto || '').replace(/\s+/g, ' ').trim().match(/[\s\S]*?[.!?…]+["')\]]*(?=\s|$)\s*|[\s\S]+$/g) || [];
+    const partes = [];
+    let atual = '';
+    for (const f of frases) {
+      // a primeira parte é curta (começa a falar rápido); as outras juntam frases
+      const limite = partes.length === 0 ? 60 : 240;
+      if (atual && (atual + f).length > limite) { partes.push(atual.trim()); atual = ''; }
+      atual += f;
+    }
+    if (atual.trim()) partes.push(atual.trim());
+    return partes.length ? partes : [String(texto || '')];
+  }
+  async function pedirAudioNeural(base, token, texto, voz) {
     const ctrl = new AbortController();
     const limite = setTimeout(() => ctrl.abort(), 12000);
-    let r;
     try {
-      r = await fetch(base + '/api/tts', {
+      const r = await fetch(base + '/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Token': token },
         body: JSON.stringify({ text: texto, voice: voz || 'pt-BR-AntonioNeural' }),
         signal: ctrl.signal,
       });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.blob();
     } finally {
       clearTimeout(limite);
     }
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const blob = await r.blob();
-    if (!isSpeaking) return true;
+  }
+  async function tocarBlobNeural(blob) {
     const url = URL.createObjectURL(blob);
-    logSerial('ES8311', `Voz Neural (${voz || 'pt-BR-AntonioNeural'}) vinda do PC`, 'sys');
     try {
       if (IS_IOS && iosPlayer) {
         try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
@@ -1786,6 +2014,33 @@
       }
     } finally {
       URL.revokeObjectURL(url);
+    }
+  }
+  async function falarVozNeuralPeloPC(texto, voz) {
+    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
+    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
+    if (!base || !token) return false;
+    const partes = partirFala(texto);
+    // pede o áudio da primeira parte; se falhar aqui, cai na voz reserva como antes
+    let proximo = pedirAudioNeural(base, token, partes[0], voz);
+    logSerial('ES8311', `Voz Neural (${voz || 'pt-BR-AntonioNeural'}) vinda do PC${partes.length > 1 ? ` em ${partes.length} partes` : ''}`, 'sys');
+    for (let k = 0; k < partes.length; k++) {
+      let blob;
+      try {
+        blob = await proximo;
+      } catch (e) {
+        if (k === 0) throw e;
+        logSerial('ES8311', `Parte ${k + 1} da voz falhou (${e.message || e})`, 'warn');
+        return true;
+      }
+      if (!isSpeaking) return true;
+      // enquanto esta parte toca, o PC já gera a próxima
+      if (k + 1 < partes.length) {
+        proximo = pedirAudioNeural(base, token, partes[k + 1], voz);
+        proximo.catch(() => {});
+      }
+      await tocarBlobNeural(blob);
+      if (!isSpeaking) return true;
     }
     return true;
   }
@@ -2034,7 +2289,8 @@
     let ultimoErro = null;
     while (Date.now() - inicio < LIMITE_MS) {
       tentativa++;
-      const semGroq = tentativa % 2 === 0 && Boolean(hasGroqKey());
+      // Groq primeiro (rápido); Pollinations só depois de 3 falhas seguidas do Groq, porque ele obriga a esperar 45s
+      const semGroq = Boolean(hasGroqKey()) && tentativa > 3 && tentativa % 2 === 0;
       try {
         const resposta = await callStaticCloudChatUmaVez(clean, semGroq);
         if (!resposta || !String(resposta.reply || '').trim()) throw new Error('resposta vazia');
@@ -2042,7 +2298,13 @@
       } catch (err) {
         ultimoErro = err;
         if (/Groq HTTP 40[13]/.test(err.message)) cachedStaticGroqModel = null;
-        const espera = Math.min(8000, 1000 * tentativa);
+        // Groq ocupado ou fora: troca para o próximo modelo rápido e tenta logo
+        if (/Groq HTTP (429|5\d\d)|resposta vazia/.test(err.message) && cachedStaticGroqModel) {
+          const rapidos = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'meta-llama/llama-4-scout-17b-16e-instruct', 'openai/gpt-oss-20b'];
+          const idx = rapidos.indexOf(cachedStaticGroqModel);
+          cachedStaticGroqModel = rapidos[(idx + 1) % rapidos.length];
+        }
+        const espera = tentativa <= 3 ? 400 : Math.min(8000, 1000 * tentativa);
         logSerial('IA', `Falhou (${err.message}); tentando de novo (${tentativa + 1}) em ${Math.round(espera / 1000)}s...`, 'warn');
         replyLine.textContent = `A IA falhou, tentando de novo (${tentativa + 1})...`;
         await new Promise((r) => setTimeout(r, espera));
@@ -2055,15 +2317,17 @@
     const startMs = Date.now();
     const groqKey = semGroq ? '' : hasGroqKey();
     const nowStr = new Date().toLocaleString('pt-BR');
-    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA muito simpático, bem-humorado, esperto e carismático, com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32.
+    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA muito simpático, bem-humorado, esperto e carismático de Goiânia (Goiás), com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32.
 Personalidade e jeito de falar:
-- Fale em português do Brasil natural, claro, leve e amigável, sem gírias regionais.
+- Nunca use a palavra "sô".
+- Fale em português do Brasil com jeitinho natural e gostoso de Goiânia! Use de forma espontânea e dosada expressões goianas como "uai, peraí...", "vou vê... peraí", "opa, bão?", "rapaiz...", "trem bão", "nó, que massa!", "beleza pura", "prontim", "cê", "tá bão?" — sem exagerar em toda palavra, soando como um amigo goiano de verdade, caloroso e parceiro.
 - Mantenha as respostas curtas e faladas naturalmente (1 a 3 frases), sem markdown, asteriscos ou listas.
 - Para mudar a expressão dos seus 2 olhinhos, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal).
 - PEDIDO CORTADO: se a frase dela parecer incompleta (termina no meio, com "do", "da", "pra", "e"...), NÃO mande nada para o Antigravity: pergunte só o que faltou. Ao mandar tarefa, escreva a tarefa completa, nunca com "...".
-- REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Deixa comigo, vou verificar agora!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
+- REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Uai, vou vê... peraí!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
 - CAMINHOS JÁ APRENDIDOS: ${atalhosParaPrompt()}
-- REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Certo, já estou fazendo!") e mande a tarefa direto para o Antigravity.
+- PRINT DA TELA: você SABE e PODE enviar prints da tela do Windows (PC) e da TV Box diretamente para o aplicativo substituindo os seus olhos! Quando o usuário pedir para ver a tela, mandar/tirar um print, screenshot ou foto da tela, responda rapidinho (ex: "Bão, já tô colocando o print aqui no lugar dos meus olhos!") e inclua no final [[CMD:{"action":"screenshot","target":"pc"}]] (para o Windows/PC) ou [[CMD:{"action":"screenshot","target":"box"}]] (para a TV Box). Nunca delegue pedido simples de print para o Antigravity. Se pedirem para fechar o print ou voltar para os olhos, inclua [[CMD:{"action":"close_screenshot"}]].
+- REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Bão, já tô fazendo~") e mande a tarefa direto para o Antigravity.
 - TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
     const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade. Responda SÓ ao que ela disse agora: não retome assuntos, pedidos ou pendências antigas (nem pergunte de novo sobre eles) a menos que ela mesma toque no assunto.';
     const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-10), { role: 'user', content: clean }];
@@ -2081,11 +2345,21 @@ Personalidade e jeito de falar:
         const prefs = ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
         cachedStaticGroqModel = prefs.find((p) => ids.includes(p)) || ids.find((id) => !/whisper|tts|guard|orpheus|embed/i.test(id)) || 'llama-3.1-8b-instant';
       }
-      const gRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
-        body: JSON.stringify({ model: cachedStaticGroqModel, messages, temperature: 0.7, max_tokens: 400, ...opcoesGroq(cachedStaticGroqModel) }),
-      });
+      const ctrlG = new AbortController();
+      const limiteG = setTimeout(() => ctrlG.abort(), 15000);
+      let gRes;
+      try {
+        gRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+          body: JSON.stringify({ model: cachedStaticGroqModel, messages, temperature: 0.7, max_tokens: 400, ...opcoesGroq(cachedStaticGroqModel) }),
+          signal: ctrlG.signal,
+        });
+      } catch (eG) {
+        throw new Error('Groq HTTP 504 (demorou demais)');
+      } finally {
+        clearTimeout(limiteG);
+      }
       if (!gRes.ok) throw new Error(`Groq HTTP ${gRes.status}`);
       const gData = await gRes.json();
       rawReply = gData?.choices?.[0]?.message?.content || '';
@@ -2136,13 +2410,46 @@ Personalidade e jeito de falar:
     replyLine.textContent = 'Pensando...';
     logSerial(source, `Prompt recebido: "${clean}"`, 'info');
 
+    // Se houver um print no lugar dos olhos e o usuário pedir para fechar ou voltar para os olhos
+    if (
+      printVisivel() &&
+      (
+        /\b(fech[ae]|tir[ae]|sair|sai|escond[ae]|ocult[ae])\b.*\b(print|foto|imagem|tela|captura)\b/i.test(clean) ||
+        /\b(volt[ae]|mostr[ae]|coloc[ae]|p[oõ]e|devolv[ae])\b.*\b(olh(?:o|os|inho|inhos))\b/i.test(clean) ||
+        /^\s*(?:pode\s+)?(?:fech[ae](?:r)?|olhos|olhinhos|voltar(?:\s+(?:pros|para\s+os)\s+olhos)?)\s*$/i.test(clean)
+      )
+    ) {
+      fecharPrintOlhos();
+      const msg = 'Prontim, voltei pros meus olhinhos!';
+      replyLine.textContent = msg;
+      isProcessingAI = false;
+      await speakText(msg);
+      return;
+    }
+
     // Qualquer pedido mencionando Antigravity ("Antigravity, ...", "Pede pro Antigravity...", "Usa o Antigravit...") ou ação na TV Box (quando o hub do PC está configurado) -> manda para o Hub no PC
     const hasAntigravity = /\banti\s*-?\s*gravit(?:y|i|e)?\b|\banti\s*-?\s*gravidade\b|\bagy\b/i.test(clean);
     const hasHubConfig = Boolean((localStorage.getItem('claudinho_hub_url') || '').trim() && (localStorage.getItem('claudinho_hub_token') || '').trim());
+    const isMetaPrintQuestion = /\b(permit|habilit|configur|program|c[oó]digo|atualiz|github|como\s+funciona|voc[eê]\s+(?:consegue|pode|sabe)|consegue\s+tirar|o\s+que\s+ele\s+disse)\b/i.test(clean);
+    const asksScreenshot =
+      !hasAntigravity &&
+      !isMetaPrintQuestion &&
+      (hasHubConfig || !IS_STATIC_HOST) &&
+      (
+        /\b(print|printa|printar|screenshot|captura\s+de\s+tela|foto\s+da\s+tela)\b/i.test(clean) ||
+        /\b(mostr[ae]|ver|v[eê]|mand[ae]|envi[ae]|tir[ae]|como\s+t[aá]|como\s+est[aá]|o\s+que\s+t[aá])\b.*\b(a\s+tela|tela\s+do\s+(?:pc|computador|windows)|tela\s+da\s+(?:tv\s*)?box|na\s+tela\s+d[oa]\s+(?:pc|computador|windows|tv\s*box|box))\b/i.test(clean)
+      );
+    if (asksScreenshot) {
+      const alvoPrint = /\b(tv\s*box|tvbox|box|zuxo|televis[aã]o)\b/i.test(clean) ? 'box' : 'pc';
+      isProcessingAI = false;
+      await pedirPrintTela(alvoPrint, { falar: true });
+      return;
+    }
+
     const asksBoxAction =
       hasHubConfig &&
       /\b(?:(?:na|da|a|pela|pra|para\s+a)\s+(?:tv\s*)?box|tv\s*box|tvbox)\b/i.test(clean) &&
-      /\b(abr[aei]|entr[ae]|conect|desconect|instal|desinstal|reinici|deslig|lig[ae]|limp|otimiz|rod[ae]|execut|mostr|verific|veja|v[eê]|olh|print|screenshot|captur|aument|diminu|abaix|sub[ae]|mut[ae]|paus|play|volt[ae]|apag|remov|atualiz|consert|corrig|arrum|configur|busc|procur|list[ae]|chequ|chec[ae]|test[ae]|mand[ae]|envi[ae]|digit[ae]|escrev|clic|apert|pression|zuxo|adb)\w*/i.test(clean) &&
+      /\b(abr[aei]|entr[ae]|conect|desconect|instal|desinstal|reinici|deslig|lig[ae]|limp|otimiz|rod[ae]|execut|mostr|verific|veja|v[eê]|olh|aument|diminu|abaix|sub[ae]|mut[ae]|paus|play|volt[ae]|apag|remov|atualiz|consert|corrig|arrum|configur|busc|procur|list[ae]|chequ|chec[ae]|test[ae]|mand[ae]|envi[ae]|digit[ae]|escrev|clic|apert|pression|zuxo|adb)\w*/i.test(clean) &&
       !/\b(qual\s+[eé]\s+o\s+endere[cç]o|qual\s+o\s+ip)\b/i.test(clean);
     if (hasAntigravity || asksBoxAction) {
       const tarefa = clean
@@ -2192,6 +2499,7 @@ Personalidade e jeito de falar:
       // Execute hardware & face expression commands returned by Claudinho
       let shouldReloadAfterSpeech = false;
       let autoAntigravityTask = null;
+      let autoScreenshotTarget = null;
       if (Array.isArray(data.commands)) {
         data.commands.forEach((cmd) => {
           if (cmd.action === 'mood' && cmd.mood) {
@@ -2204,6 +2512,12 @@ Personalidade e jeito de falar:
             logSerial('AMOLED', `Brilho ajustado pela IA para ${cmd.value}%`, 'warn');
           } else if (cmd.action === 'timer' && cmd.seconds) {
             startBoardTimer(cmd.seconds, cmd.label || 'Claudinho');
+          } else if (cmd.action === 'screenshot') {
+            autoScreenshotTarget = cmd.target === 'box' ? 'box' : 'pc';
+            logSerial('PRINT', `Comando de print acionado pela IA (${autoScreenshotTarget}).`, 'sys');
+          } else if (cmd.action === 'close_screenshot') {
+            fecharPrintOlhos();
+            logSerial('PRINT', 'Print fechado por comando da IA (voltou aos olhos).', 'info');
           } else if (cmd.action === 'antigravity' && cmd.task) {
             autoAntigravityTask = String(cmd.task).trim();
             logSerial('AGY', `Delegação automática ao Antigravity: "${autoAntigravityTask}"`, 'sys');
@@ -2225,6 +2539,13 @@ Personalidade e jeito de falar:
       if (autoAntigravityTask) {
         isProcessingAI = false;
         sendToAntigravity(autoAntigravityTask);
+        return;
+      }
+
+      if (autoScreenshotTarget) {
+        isProcessingAI = false;
+        speakText(reply);
+        await pedirPrintTela(autoScreenshotTarget, { falar: true, silenciosoInicio: true });
         return;
       }
 
@@ -2283,8 +2604,8 @@ Personalidade e jeito de falar:
       } else if (/\b(n[aã]o|cancela|cancelar|negativo|deixa\s+quieto|para|esquece|nunca|melhor\s+n[aã]o)\b/i.test(clean)) {
         pendingAuthAction = null;
         logSerial('AUTH', 'Ação CANCELADA pelo usuário.', 'warn');
-        replyLine.textContent = 'Tudo bem! Cancelei a ação, não fiz nada.';
-        speakText('Tudo bem! Cancelei a ação, não fiz nada.');
+        replyLine.textContent = 'Beleza pura! Cancelei esse trem, fiz nada não.';
+        speakText('Beleza pura! Cancelei esse trem, fiz nada não.');
         return;
       }
     }
@@ -2302,9 +2623,9 @@ Personalidade e jeito de falar:
         playChime(440, 0.14);
         setMood('sleepy', 2500);
         heardLine.textContent = `Você: "${clean}"`;
-        replyLine.textContent = 'Tudo bem, vou tirar um cochilo! Quando precisar, é só me chamar de Claudinho.';
+        replyLine.textContent = 'Beleza pura, vô tirar um cochilo aqui! Qualquer trem cê me chama de Claudinho, tá bão?';
         logSerial('ESP-SR', 'Comando de dormir recebido -> voltando a aguardar "CLAUDINHO"', 'warn');
-        speakText('Tudo bem, vou tirar um cochilo! Quando precisar, é só me chamar de Claudinho.').then(() => {
+        speakText('Beleza pura, vô tirar um cochilo aqui! Qualquer coisa cê me chama de Claudinho, tá bão?').then(() => {
           setTimeout(() => {
             if (!inConversation) setScreenSleep(true);
           }, 1200);
@@ -2331,8 +2652,8 @@ Personalidade e jeito de falar:
           sendToMuse(command, 'WAKENET');
         } else {
           heardLine.textContent = 'Claudinho acordado! (diga "vai dormir" para pausar)';
-          replyLine.textContent = 'Oi! Acordei, pode falar comigo à vontade.';
-          speakText('Oi! Acordei! Pode falar comigo.');
+          replyLine.textContent = 'Opa, bão? Acordei, pode desembolar aí que eu tô ouvindo!';
+          speakText('Opa, bão? Acordei! Pode falar comigo.');
         }
       } else {
         logSerial('ESP-SR', `Dormindo — ignorado (sem "Claudinho"): "${clean}"`, 'sys');
