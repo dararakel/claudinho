@@ -252,11 +252,6 @@
   const amoledScreen = document.getElementById('amoledScreen');
   const rgbHalo = document.getElementById('rgbHalo');
   const headerLedDot = document.getElementById('headerLedDot');
-  const amoledClock = document.getElementById('amoledClock');
-  const sleepClock = document.getElementById('sleepClock');
-  const sleepOverlay = document.getElementById('sleepOverlay');
-  const wifiChip = document.getElementById('wifiChip');
-  const batChip = document.getElementById('batChip');
   const statePill = document.getElementById('statePill');
   const heardLine = document.getElementById('heardLine');
   const replyLine = document.getElementById('replyLine');
@@ -2824,8 +2819,6 @@ Personalidade e jeito de falar:
     }
   });
 
-  if (sleepOverlay) sleepOverlay.addEventListener('click', () => setScreenSleep(false));
-
   textChatForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const val = textInput.value.trim();
@@ -2883,17 +2876,8 @@ Personalidade e jeito de falar:
   });
 
   // =========================================================================
-  // Live Clock & Telemetry Polling
+  // Telemetry Polling
   // =========================================================================
-  function updateClock() {
-    const now = new Date();
-    const hhmm = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    if (amoledClock) amoledClock.textContent = hhmm;
-    if (sleepClock) sleepClock.textContent = hhmm;
-  }
-  updateClock();
-  setInterval(updateClock, 1000);
-
   const pageStartMs = Date.now();
   async function pollTelemetry() {
     if (IS_STATIC_HOST) {
@@ -2907,8 +2891,6 @@ Personalidade e jeito de falar:
     try {
       const res = await fetch('/api/state');
       const s = await res.json();
-      if (wifiChip) wifiChip.textContent = `WiFi ${s.wifiRssi}dBm`;
-      if (batChip) batChip.textContent = `${s.batteryPct}%`;
       psramVal.textContent = `${(s.psramUsedKB / 1024).toFixed(1)} / ${(s.psramTotalKB / 1024).toFixed(1)} MB`;
       heapVal.textContent = `${s.freeHeapKB} KB`;
       const h = String(Math.floor(s.uptimeSec / 3600)).padStart(2, '0');
