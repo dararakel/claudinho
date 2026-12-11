@@ -990,6 +990,7 @@
   // Text-to-Speech (Neural PT-BR via /api/tts — Natural Human Voice!)
   // =========================================================================
   function stopCurrentSpeech() {
+    try { if (typeof iosPlayer !== 'undefined' && iosPlayer && !iosPlayer.paused) iosPlayer.pause(); } catch (_) {}
     if (currentAudio) {
       try {
         currentAudio.pause();
@@ -1029,6 +1030,87 @@
   // iPhone: com o microfone aberto o iOS manda o som para o alto-falante de ligação (mudo/baixinho).
   // Por isso, no iPhone, desligamos o microfone enquanto o Claudinho fala e religamos depois.
   const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  // iPhone: a voz do sistema (speechSynthesis) costuma ficar muda no app da tela de início
+  // e respeita a chave do silencioso. Então no iPhone falamos tocando um MP3 num <audio>
+  // que é destravado no primeiro toque e reaproveitado sempre (o iOS só deixa tocar depois sem toque assim).
+  if (IS_IOS) {
+    try {
+      const metaRef = document.createElement('meta');
+      metaRef.name = 'referrer';
+      metaRef.content = 'no-referrer';
+      document.head.appendChild(metaRef);
+    } catch (_) {}
+  }
+  const iosPlayer = IS_IOS ? new Audio() : null;
+  if (iosPlayer) {
+    iosPlayer.preload = 'auto';
+    iosPlayer.setAttribute('playsinline', '');
+  }
+  function wavSilencioso() {
+    const n = 800, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+    const w = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+    d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+    d.setUint32(24, 8000, true); d.setUint32(28, 16000, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true);
+    w(36, 'data'); d.setUint32(40, n * 2, true);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+  let iosPlayerUnlocked = false;
+  function destravarPlayerIOS() {
+    if (!iosPlayer || iosPlayerUnlocked) return;
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    } catch (_) {}
+    iosPlayer.src = wavSilencioso();
+    const p = iosPlayer.play();
+    if (p && p.then) p.then(() => { iosPlayerUnlocked = true; }).catch(() => {});
+    else iosPlayerUnlocked = true;
+  }
+  ['touchend', 'click'].forEach((ev) => document.addEventListener(ev, destravarPlayerIOS, { passive: true }));
+
+  function partesDaFala(texto) {
+    const limpo = String(texto || '')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+      .replace(/[*_#`~]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const partes = [];
+    let resto = limpo;
+    while (resto.length > 180) {
+      let corte = Math.max(resto.lastIndexOf('. ', 180), resto.lastIndexOf('! ', 180), resto.lastIndexOf('? ', 180), resto.lastIndexOf(', ', 180));
+      if (corte < 60) corte = resto.lastIndexOf(' ', 180);
+      if (corte < 1) corte = 180;
+      partes.push(resto.slice(0, corte + 1).trim());
+      resto = resto.slice(corte + 1).trim();
+    }
+    if (resto) partes.push(resto);
+    return partes;
+  }
+  function tocarNoPlayer(url) {
+    return new Promise((resolve, reject) => {
+      const fim = () => { limpar(); resolve(); };
+      const erro = () => { limpar(); reject(new Error('audio-erro')); };
+      const limpar = () => { iosPlayer.removeEventListener('ended', fim); iosPlayer.removeEventListener('error', erro); };
+      iosPlayer.addEventListener('ended', fim);
+      iosPlayer.addEventListener('error', erro);
+      iosPlayer.src = url;
+      iosPlayer.volume = 1;
+      const p = iosPlayer.play();
+      if (p && p.catch) p.catch((e) => { limpar(); reject(e); });
+    });
+  }
+  async function falarPorAudioIOS(texto) {
+    if (!iosPlayer) throw new Error('sem-player');
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
+    const partes = partesDaFala(texto);
+    if (!partes.length) return;
+    for (const parte of partes) {
+      if (!isSpeaking) return;
+      const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=pt-BR&q=' + encodeURIComponent(parte);
+      await tocarNoPlayer(url);
+    }
+  }
   let micPausedForSpeech = false;
   function pauseMicForSpeech() {
     if (!IS_IOS || !micStream) return;
@@ -1050,6 +1132,7 @@
     if (!alwaysListening) return;
     setTimeout(async () => {
       if (isSpeaking || micStream) return;
+      try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch (_) {}
       const ok = await initMicVisualizer();
       if (ok && useWhisperFallback) startVadCapture();
     }, 350);
@@ -1126,6 +1209,18 @@
     } catch (err) {
       if (!IS_STATIC_HOST) {
         logSerial('ES8311', `Fallback TTS local (${err.message})`, 'warn');
+      }
+      if (IS_IOS) {
+        try {
+          if (speakWatchdog) clearTimeout(speakWatchdog);
+          speakWatchdog = setTimeout(() => { if (isSpeaking) finishSpeaking(); }, Math.max(15000, String(text || '').length * 160));
+          logSerial('ES8311', 'Voz do iPhone via áudio MP3', 'sys');
+          await falarPorAudioIOS(text);
+          if (isSpeaking) finishSpeaking();
+          return;
+        } catch (e2) {
+          logSerial('ES8311', `Áudio MP3 falhou no iPhone (${e2.message || e2}); tentando voz do sistema`, 'warn');
+        }
       }
       if ('speechSynthesis' in window) {
         try {
