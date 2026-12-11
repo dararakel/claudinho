@@ -728,6 +728,8 @@
 
   let isWorkingOnTask = false;
   let pendingAuthAction = null; // { task, target, createdAt }
+  let lastAntigravityTask = '';
+  let lastAntigravityAt = 0;
 
   // Cada passo do Antigravity aparece na tela e, de tempos em tempos, o Claudinho fala o andamento
   let ultimoProgressoFalado = 0;
@@ -848,6 +850,8 @@
     }
     const taskFinal = anexarContextoBox(task);
     isWorkingOnTask = true;
+    lastAntigravityTask = String(task || '').trim().toLowerCase();
+    lastAntigravityAt = Date.now();
     replyLine.textContent = 'Já mandei para o Antigravity no PC (você pode continuar conversando comigo).';
     logSerial('AGY', `Tarefa enviada ao Antigravity em segundo plano: "${task}"`, 'sys');
     speakText('Já mandei para o Antigravity no PC. Pode ir conversando comigo enquanto ele trabalha!');
@@ -892,6 +896,12 @@
       }
       replyLine.textContent = resumo || 'Pronto! O Antigravity terminou a tarefa.';
       logSerial('AGY', 'Tarefa concluída.', 'info');
+      // Registra no histórico que a tarefa já foi concluída para a IA nunca repetir sem pedido
+      staticHistory.push({
+        role: 'assistant',
+        content: `[Tarefa concluída pelo Antigravity: ${resumo || 'concluída com sucesso'}]`,
+      });
+      if (staticHistory.length > 20) staticHistory.splice(0, staticHistory.length - 20);
       await speakText(resumo ? 'O Antigravity respondeu: ' + resumo : 'O Antigravity terminou, mas não mandou resposta. Quer que eu pergunte de novo?');
     } catch (err) {
       isWorkingOnTask = false;
@@ -2062,7 +2072,7 @@ Personalidade e jeito de falar:
 - Mantenha as respostas curtas e faladas naturalmente (1 a 3 frases), sem markdown, asteriscos ou listas.
 - Para mudar a expressão dos seus 2 olhinhos, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal).
 - PEDIDO CORTADO: se a frase dela parecer incompleta (termina no meio, com "do", "da", "pra", "e"...), NÃO mande nada para o Antigravity: pergunte só o que faltou. Ao mandar tarefa, escreva a tarefa completa, nunca com "...".
-- REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Deixa comigo, vou verificar agora!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
+- REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que a MENSAGEM ATUAL do usuário pedir uma tarefa nova que você não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Deixa comigo, vou verificar agora!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]]. NUNCA repita nem reenvie tarefas de mensagens anteriores ou da memória longa — só emita o comando se o usuário pedir explicitamente agora!
 - CAMINHOS JÁ APRENDIDOS: ${atalhosParaPrompt()}
 - REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Certo, já estou fazendo!") e mande a tarefa direto para o Antigravity.
 - TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
@@ -2224,9 +2234,20 @@ Personalidade e jeito de falar:
       }
 
       if (autoAntigravityTask) {
-        isProcessingAI = false;
-        sendToAntigravity(autoAntigravityTask);
-        return;
+        const normTask = autoAntigravityTask.toLowerCase();
+        const pediuRepetir = /\b(de\s+novo|novamente|repete|repetir|outra\s+vez|tenta\s+de\s+novo|refa[zç])\b/i.test(clean);
+        const ehDuplicada =
+          !pediuRepetir &&
+          lastAntigravityTask &&
+          Date.now() - lastAntigravityAt < 5 * 60 * 1000 &&
+          (normTask === lastAntigravityTask || normTask.includes(lastAntigravityTask.slice(0, 28)) || lastAntigravityTask.includes(normTask.slice(0, 28)));
+        if (ehDuplicada) {
+          logSerial('AGY', `Bloqueado reenvio duplicado automático: "${autoAntigravityTask}"`, 'warn');
+        } else {
+          isProcessingAI = false;
+          sendToAntigravity(autoAntigravityTask);
+          return;
+        }
       }
 
       await speakText(reply);
