@@ -705,6 +705,12 @@
   let pendingAuthAction = null; // { task, target, createdAt }
 
   async function sendToAntigravity(task) {
+    if (isWorkingOnTask) {
+      const msg = 'Uai, o Antigravity ainda tá mexendo na tarefa anterior! Mas cê pode ir conversando comigo enquanto isso.';
+      replyLine.textContent = msg;
+      speakText(msg);
+      return;
+    }
     const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
     const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
     if (!base || !token) {
@@ -715,10 +721,9 @@
     }
     const taskFinal = anexarContextoBox(task);
     isWorkingOnTask = true;
-    setUIState('thinking');
-    replyLine.textContent = 'Uai, vou vê... peraí! Mandei esse trem pro Antigravity no PC.';
-    logSerial('AGY', `Tarefa enviada ao Antigravity: "${task}"`, 'sys');
-    speakText('Uai, vou vê... peraí! Já mandei esse trem pro Antigravity lá no PC, já já eu te conto.');
+    replyLine.textContent = 'Uai, vou vê... peraí! Mandei esse trem pro Antigravity no PC (pode ir conversando comigo).';
+    logSerial('AGY', `Tarefa enviada ao Antigravity em segundo plano: "${task}"`, 'sys');
+    speakText('Uai, vou vê... peraí! Já mandei esse trem pro Antigravity lá no PC. Pode ir conversando comigo enquanto ele trabalha!');
     const porAgente = {};
     let ultimoAgente = '';
     try {
@@ -756,6 +761,12 @@
       const bruto = (porAgente[ultimoAgente] || '').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
       const resumo = bruto.length > 320 ? '...' + bruto.slice(-320) : bruto;
       isWorkingOnTask = false;
+      // Wait gently if Claudinho is currently mid-sentence talking with the user
+      let waited = 0;
+      while ((isSpeaking || isProcessingAI) && waited < 15000) {
+        await new Promise((r) => setTimeout(r, 300));
+        waited += 300;
+      }
       replyLine.textContent = resumo || 'Prontim! O Antigravity terminou esse trem.';
       logSerial('AGY', 'Tarefa concluída.', 'info');
       await speakText(resumo ? 'Prontim, sô! O Antigravity terminou: ' + resumo : 'Prontim! O Antigravity terminou a tarefa direitinho.');
@@ -1141,8 +1152,8 @@
       eyeState.blink = lerp(eyeState.blink, 0, 0.25);
     }
 
-    // Determine if Claudinho is actively working (thinking / Antigravity / Kaggle)
-    const isWorking = !screenSleeping && (expr === 'thinking' || isWorkingOnTask);
+    // Determine if Claudinho is actively working (show laptop + thought cloud when thinking or while Antigravity runs in background and he's not speaking/reacting)
+    const isWorking = !screenSleeping && (expr === 'thinking' || (isWorkingOnTask && !isSpeaking && !moodOverride));
 
     // Idle random glance if user isn't moving cursor on the screen
     if (!pointerHovering) {
@@ -1944,11 +1955,9 @@ Personalidade e jeito de falar:
         .replace(/(?:pede|peça|manda|mande|fala|fale|pergunta|pergunte|chama|chame|usa|use|envia|envie|passa|passe)\s+(?:pro|para\s+o|ao|o|para)?\s*(?:anti\s*-?\s*gravit(?:y|i|e)?|anti\s*-?\s*gravidade|agy)\s*(?:para|pra|que)?\s*/i, '')
         .replace(/^(?:anti\s*-?\s*gravit(?:y|i|e)?|anti\s*-?\s*gravidade|agy)[\s,:.!-]*/i, '')
         .trim() || clean;
-      try {
-        await sendToAntigravity(tarefa);
-      } finally {
-        isProcessingAI = false;
-      }
+      // Fire Antigravity in background so the user can keep chatting with Claudinho!
+      isProcessingAI = false;
+      sendToAntigravity(tarefa);
       return;
     }
 
@@ -2018,7 +2027,8 @@ Personalidade e jeito de falar:
       }
 
       if (autoAntigravityTask) {
-        await sendToAntigravity(autoAntigravityTask);
+        isProcessingAI = false;
+        sendToAntigravity(autoAntigravityTask);
         return;
       }
 
