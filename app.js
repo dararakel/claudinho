@@ -1275,15 +1275,19 @@
       eyeState.blink = lerp(eyeState.blink, 0, 0.25);
     }
 
-    // Determine if Claudinho is actively working (show laptop + thought cloud when thinking or while Antigravity runs in background and he's not speaking/reacting)
-    const isWorking = !screenSleeping && (expr === 'thinking' || (isWorkingOnTask && !isSpeaking && !moodOverride));
+    // Laptop working animation ONLY when Antigravity / Claude on PC is actively working!
+    const isWorkingAtPc = !screenSleeping && isWorkingOnTask && !isSpeaking && !moodOverride;
+    const isThinkingOnly = !screenSleeping && !isWorkingAtPc && expr === 'thinking';
 
     // Idle random glance if user isn't moving cursor on the screen
     if (!pointerHovering) {
-      if (isWorking) {
+      if (isWorkingAtPc) {
         // Scanning code on the laptop screen below
         eyeState.targetLookX = Math.sin(phase * 1.15) * 14;
         eyeState.targetLookY = 5;
+      } else if (isThinkingOnly) {
+        eyeState.targetLookX = Math.sin(phase * 0.9) * 14;
+        eyeState.targetLookY = -10;
       } else if (now >= nextGlanceAt) {
         if (Math.random() < 0.45) {
           eyeState.targetLookX = 0;
@@ -1299,7 +1303,7 @@
     // Determine if Claudinho should display the cute sleeping animation
     const isAsleep =
       screenSleeping ||
-      (!isWorking && alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride);
+      (!isWorkingAtPc && !isThinkingOnly && alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride);
 
     // Target parameters per expression (full circular AMOLED 384x384)
     let tLW = 68, tRW = 68, tLH = 92, tRH = 92;
@@ -1317,7 +1321,7 @@
       eyeColor = '#3b82f6';
       eyeState.targetLookX = 0;
       eyeState.targetLookY = 4;
-    } else if (isWorking) {
+    } else if (isWorkingAtPc) {
       tLW = 60; tRW = 60;
       tLH = 62; tRH = 66;
       tSleepy = 0.16;
@@ -1397,9 +1401,9 @@
     const h = orbCanvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const baseCenterY = isWorking ? h * 0.41 : h / 2;
+    const baseCenterY = isWorkingAtPc ? h * 0.41 : h / 2;
     const centerY = baseCenterY + eyeState.bounceY + eyeState.lookY;
-    const eyeSpacing = isWorking ? 64 : 74;
+    const eyeSpacing = isWorkingAtPc ? 64 : 74;
     const leftX = w / 2 - eyeSpacing + eyeState.lookX;
     const rightX = w / 2 + eyeSpacing + eyeState.lookX;
 
@@ -1407,15 +1411,60 @@
     const curLH = eyeState.leftH * blinkScale;
     const curRH = eyeState.rightH * blinkScale;
 
-    const isAngry = !isAsleep && !isWorking && expr === 'angry';
+    const isAngry = !isAsleep && !isWorkingAtPc && expr === 'angry';
     drawRoundedEye(leftX, centerY, eyeState.leftW, curLH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltLeft, eyeState.happyCurve, isHeart, isAsleep, isAngry ? 1 : 0);
     drawRoundedEye(rightX, centerY, eyeState.rightW, curRH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltRight, eyeState.happyCurve, isHeart, isAsleep, isAngry ? -1 : 0);
 
-    // Working animation: cute laptop with typing paws + floating thought cloud!
-    if (!isAsleep && isWorking) {
+    // Sleeping animation: cute breathing bubble/droplet rising and lowering (NO nose!)
+    if (isAsleep) {
+      drawSleepDroplet(w / 2 + 10, centerY + 34, phase);
+    }
+
+    // Laptop + thought cloud ONLY when Antigravity / Claude on PC is actively working!
+    if (!isAsleep && isWorkingAtPc) {
       drawThoughtCloud(w * 0.72, h * 0.17 + Math.sin(phase * 1.6) * 4.5, phase);
       drawWorkingLaptop(w * 0.5, h * 0.77, phase);
+    } else if (!isAsleep && isThinkingOnly) {
+      // Normal brief chat thinking: only thought cloud, no laptop
+      drawThoughtCloud(w * 0.72, h * 0.21 + Math.sin(phase * 1.6) * 4.5, phase);
     }
+  }
+
+  function drawSleepDroplet(cx, cy, t) {
+    ctx.save();
+    // Smooth slow breathing cycle (0..1): droplet inflates & rises, then deflates & lowers
+    const breath01 = (Math.sin(t * 0.55 - Math.PI / 2) + 1) / 2;
+    const scale = 0.55 + breath01 * 0.75;
+    const floatY = -breath01 * 14;
+    const tilt = 0.28;
+
+    ctx.translate(cx, cy + floatY);
+    ctx.rotate(tilt);
+    ctx.scale(scale, scale);
+
+    // Glowing translucent blue sleeping teardrop/bubble (no nose drawn)
+    ctx.shadowColor = '#38bdf8';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.34)';
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 3;
+
+    ctx.beginPath();
+    ctx.moveTo(0, -18);
+    ctx.bezierCurveTo(16, -2, 22, 16, 0, 22);
+    ctx.bezierCurveTo(-22, 16, -16, -2, 0, -18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cute glossy specular highlight inside the droplet
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+    ctx.beginPath();
+    ctx.ellipse(-6, 4, 3.2, 5.5, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 
   function drawWorkingLaptop(cx, cy, t) {
