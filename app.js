@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1250';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1305';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -2739,4 +2739,42 @@ Personalidade e jeito de falar:
   setLedColor('#38bdf8');
   setBrightness(85);
   bootSequence();
+
+  // ===== Ao abrir o app, a escuta contínua já começa ligada =====
+  // Modo padrão: Conversa Contínua (ouve tudo). Se ela trocar o modo, o app lembra.
+  try {
+    const modoSalvo = localStorage.getItem('claudinho_modo_escuta') || 'continuous';
+    if (modoSalvo !== listenMode) {
+      listenMode = modoSalvo;
+      touchMode.textContent = listenMode === 'wake' ? 'WAKE' : '24H';
+      const radio = document.querySelector(`input[name="listenMode"][value="${listenMode}"]`);
+      if (radio) radio.checked = true;
+    }
+    document.querySelectorAll('input[name="listenMode"]').forEach((r) => r.addEventListener('change', (e) => { try { localStorage.setItem('claudinho_modo_escuta', e.target.value); } catch (_) {} }));
+    if (typeof touchMode !== 'undefined' && touchMode) touchMode.addEventListener('click', () => setTimeout(() => { try { localStorage.setItem('claudinho_modo_escuta', listenMode); } catch (_) {} }, 50));
+  } catch (_) {}
+
+  let autoEscutaFeita = false;
+  async function ligarEscutaAutomatica() {
+    if (autoEscutaFeita || alwaysListening) return;
+    autoEscutaFeita = true;
+    try {
+      await startAlwaysListening();
+      if (!alwaysListening) autoEscutaFeita = false; // não deu (ex.: iPhone pede um toque antes)
+    } catch (_) {
+      autoEscutaFeita = false;
+    }
+  }
+  // Tenta ligar sozinho assim que abre; no iPhone, se precisar de toque, liga no primeiro toque em qualquer lugar
+  setTimeout(ligarEscutaAutomatica, 1200);
+  const primeiroToque = (ev) => {
+    if (alwaysListening) { document.removeEventListener('pointerup', primeiroToque, true); return; }
+    // botões que já ligam/desligam a escuta sozinhos não precisam disso (evita ligar e desligar no mesmo toque)
+    if (ev && ev.target && ev.target.closest && ev.target.closest('#btnStartAlwaysOn, #touchMic, #btnHwBoot, #orbTapZone')) return;
+    ligarEscutaAutomatica();
+  };
+  document.addEventListener('pointerup', primeiroToque, true);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !alwaysListening) { autoEscutaFeita = false; setTimeout(ligarEscutaAutomatica, 600); }
+  });
 })();
