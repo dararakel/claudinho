@@ -702,6 +702,7 @@
   }
 
   let isWorkingOnTask = false;
+  let pendingAuthAction = null; // { task, target, createdAt }
 
   async function sendToAntigravity(task) {
     const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
@@ -715,9 +716,9 @@
     const taskFinal = anexarContextoBox(task);
     isWorkingOnTask = true;
     setUIState('thinking');
-    replyLine.textContent = 'Uai, peraí... mandei esse trem pro Antigravity no PC!';
+    replyLine.textContent = 'Uai, vou vê... peraí! Mandei esse trem pro Antigravity no PC.';
     logSerial('AGY', `Tarefa enviada ao Antigravity: "${task}"`, 'sys');
-    speakText('Uai, peraí! Já mandei esse trem pro Antigravity lá no PC, já já eu te conto.');
+    speakText('Uai, vou vê... peraí! Já mandei esse trem pro Antigravity lá no PC, já já eu te conto.');
     const porAgente = {};
     let ultimoAgente = '';
     try {
@@ -1852,9 +1853,11 @@
     const nowStr = new Date().toLocaleString('pt-BR');
     const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA muito simpático, bem-humorado, esperto e carismático de Goiânia (Goiás), com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32.
 Personalidade e jeito de falar:
-- Fale em português do Brasil com jeitinho natural e gostoso de Goiânia! Use de forma espontânea e dosada expressões goianas como "uai, peraí...", "opa, bão?", "rapaiz...", "trem bão", "nó, que massa!", "beleza pura", "sô", "prontim", "cê", "tá bão?" — sem exagerar em toda palavra, soando como um amigo goiano de verdade, caloroso e parceiro.
+- Fale em português do Brasil com jeitinho natural e gostoso de Goiânia! Use de forma espontânea e dosada expressões goianas como "uai, peraí...", "vou vê... peraí", "opa, bão?", "rapaiz...", "trem bão", "nó, que massa!", "beleza pura", "sô", "prontim", "cê", "tá bão?" — sem exagerar em toda palavra, soando como um amigo goiano de verdade, caloroso e parceiro.
 - Mantenha as respostas curtas e faladas naturalmente (1 a 3 frases), sem markdown, asteriscos ou listas.
 - Para mudar a expressão dos seus 2 olhinhos, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal).
+- REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Uai, vou vê... peraí!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
+- REGRA DE AUTORIZAÇÃO: Sempre que uma ação precisar da autorização do usuário antes de executar (ex: apagar/modificar arquivos importantes, reiniciar/desligar aparelho, alterar senhas/configurações críticas ou ações irreversíveis), NÃO execute ainda: pergunte claramente se ele autoriza (ex: "Cê autoriza eu fazer isso?") e inclua no final [[CMD:{"action":"ask_confirm","task":"descreva a ação completa aqui","target":"antigravity"}]] para só executar depois que ele confirmar.
 - TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
     const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade.';
     const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-20), { role: 'user', content: clean }];
@@ -1984,6 +1987,7 @@ Personalidade e jeito de falar:
 
       // Execute hardware & face expression commands returned by Claudinho
       let shouldReloadAfterSpeech = false;
+      let autoAntigravityTask = null;
       if (Array.isArray(data.commands)) {
         data.commands.forEach((cmd) => {
           if (cmd.action === 'mood' && cmd.mood) {
@@ -1996,11 +2000,26 @@ Personalidade e jeito de falar:
             logSerial('AMOLED', `Brilho ajustado pela IA para ${cmd.value}%`, 'warn');
           } else if (cmd.action === 'timer' && cmd.seconds) {
             startBoardTimer(cmd.seconds, cmd.label || 'Claudinho');
+          } else if (cmd.action === 'antigravity' && cmd.task) {
+            autoAntigravityTask = String(cmd.task).trim();
+            logSerial('AGY', `Delegação automática ao Antigravity: "${autoAntigravityTask}"`, 'sys');
+          } else if (cmd.action === 'ask_confirm' && cmd.task) {
+            pendingAuthAction = {
+              task: String(cmd.task).trim(),
+              target: cmd.target || 'antigravity',
+              createdAt: Date.now(),
+            };
+            logSerial('AUTH', `Aguardando autorização do usuário para: "${pendingAuthAction.task}"`, 'warn');
           } else if (cmd.action === 'reload') {
             shouldReloadAfterSpeech = true;
             logSerial('AGY', 'Código atualizado pelo Antigravity! Recarregando tela após a fala...', 'warn');
           }
         });
+      }
+
+      if (autoAntigravityTask) {
+        await sendToAntigravity(autoAntigravityTask);
+        return;
       }
 
       await speakText(reply);
@@ -2042,6 +2061,26 @@ Personalidade e jeito de falar:
     if (passwordMode) {
       handlePasswordSpelling(clean);
       return;
+    }
+
+    // If waiting for explicit user authorization on a pending action
+    if (pendingAuthAction) {
+      if (Date.now() - pendingAuthAction.createdAt > 120000) {
+        pendingAuthAction = null;
+      } else if (/\b(sim|autorizo|autorizado|pode|pode\s+fazer|pode\s+ir|manda\s+bala|manda\s+ver|beleza|t[aá]\s+b[aã]o|vai\s+l[aá]|confirmo|confirma|ok|bora|fa[zç]|executa)\b/i.test(clean)) {
+        const approved = pendingAuthAction;
+        pendingAuthAction = null;
+        inConversation = true;
+        logSerial('AUTH', `Ação AUTORIZADA pelo usuário -> executando via Antigravity`, 'info');
+        sendToAntigravity(approved.task);
+        return;
+      } else if (/\b(n[aã]o|cancela|cancelar|negativo|deixa\s+quieto|para|esquece|nunca|melhor\s+n[aã]o)\b/i.test(clean)) {
+        pendingAuthAction = null;
+        logSerial('AUTH', 'Ação CANCELADA pelo usuário.', 'warn');
+        replyLine.textContent = 'Beleza pura! Cancelei esse trem, fiz nada não.';
+        speakText('Beleza pura! Cancelei esse trem, fiz nada não.');
+        return;
+      }
     }
 
     // Voice trigger to enter authorized Password Spelling Mode
