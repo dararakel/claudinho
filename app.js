@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-0920';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-0928';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -123,6 +123,7 @@
   // De tempos em tempos, guarda o que importa das conversas num resumo que nunca se perde
   async function atualizarMemoriaLonga() {
     if (resumindoMemoria) return;
+    if (!(localStorage.getItem('muse_api_key_groq') || '').trim()) return; // sem Groq, não gasta a vez da IA grátis
     resumindoMemoria = true;
     try {
       const conversa = staticHistory.slice(-16).map((m) => (m.role === 'user' ? 'Pessoa: ' : 'Claudinho: ') + m.content).join('\n');
@@ -1553,6 +1554,17 @@
     }
   }
 
+  // Pollinations grátis só aceita 1 resposta a cada ~45s por internet: espera a vez em vez de errar
+  let proximaPollinationsEm = 0;
+  async function esperarPollinations() {
+    let falta = proximaPollinationsEm - Date.now();
+    while (falta > 0) {
+      replyLine.textContent = `Esperando a IA grátis liberar (${Math.ceil(falta / 1000)}s)...`;
+      await new Promise((r) => setTimeout(r, Math.min(1000, falta)));
+      falta = proximaPollinationsEm - Date.now();
+    }
+  }
+
   // Se a IA falhar, continua tentando (alternando Groq e Pollinations) até conseguir
   async function callStaticCloudChat(clean) {
     const inicio = Date.now();
@@ -1609,12 +1621,19 @@
       rawReply = gData?.choices?.[0]?.message?.content || '';
       providerLabel = `Groq Free (${cachedStaticGroqModel})`;
     } else {
+      await esperarPollinations();
       const pRes = await fetch('https://text.pollinations.ai/openai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: 'openai', messages, temperature: 0.7, max_tokens: 240 }),
       });
-      if (!pRes.ok) throw new Error(`Pollinations HTTP ${pRes.status}`);
+      if (!pRes.ok) {
+        const corpo = await pRes.text().catch(() => '');
+        const m = corpo.match(/Retry after (\d+)\s*s/i);
+        proximaPollinationsEm = Date.now() + (m ? Number(m[1]) * 1000 + 1500 : 46000);
+        throw new Error(`Pollinations HTTP ${pRes.status}${pRes.status === 402 ? ' (limite grátis: 1 resposta a cada 45s)' : ''}`);
+      }
+      proximaPollinationsEm = Date.now() + 46000;
       const pData = await pRes.json();
       rawReply = pData?.choices?.[0]?.message?.content || '';
     }
