@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1315';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1340';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -116,8 +116,8 @@
     for (const w of p) { if (en.has(w)) ne++; if (pt.has(w)) np++; }
     return ne >= 3 && ne > np * 1.5;
   }
-  async function traduzirSeIngles(texto) {
-    if (!pareceIngles(texto)) return texto;
+  async function traduzirSeIngles(texto, forcar) {
+    if (!forcar && !pareceIngles(texto)) return texto;
     try {
       const pt = await perguntarIA([
         { role: 'system', content: 'Traduza para português do Brasil, de forma natural e curta. Responda só com a tradução, sem comentários. Mantenha nomes de arquivos, comandos e códigos como estão.' },
@@ -729,7 +729,28 @@
   let isWorkingOnTask = false;
   let pendingAuthAction = null; // { task, target, createdAt }
 
+  // Cada passo do Antigravity aparece na tela e, de tempos em tempos, o Claudinho fala o andamento
+  let ultimoProgressoFalado = 0;
+  let passoAgy = 0;
+  async function avisarProgressoAgy(texto) {
+    passoAgy++;
+    let t = String(texto || '').trim();
+    if (!t) return;
+    const jaPortugues = /[ãõçáéíóúâêôà]/i.test(t) || /\b(de|do|da|que|para|com|não|uma|um|os|as|no|na)\b/i.test(t);
+    t = await traduzirSeIngles(t, !jaPortugues);
+    const linha = `Antigravity (passo ${passoAgy}): ${t}`;
+    replyLine.textContent = linha;
+    logSerial('AGY', linha, 'info');
+    const agora = Date.now();
+    if (!isSpeaking && agora - ultimoProgressoFalado > 20000) {
+      ultimoProgressoFalado = agora;
+      speakText(t);
+    }
+  }
+
   async function sendToAntigravity(task) {
+    passoAgy = 0;
+    ultimoProgressoFalado = 0;
     if (isWorkingOnTask) {
       const msg = 'Uai, o Antigravity ainda tá mexendo na tarefa anterior! Mas cê pode ir conversando comigo enquanto isso.';
       replyLine.textContent = msg;
@@ -777,6 +798,8 @@
           if (ev.type === 'status') {
             replyLine.textContent = ev.data;
             logSerial('AGY', ev.data, 'warn');
+          } else if (ev.type === 'progresso') {
+            avisarProgressoAgy(ev.data);
           } else if (ev.type === 'text' && ev.agent) {
             porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
             ultimoAgente = ev.agent;
