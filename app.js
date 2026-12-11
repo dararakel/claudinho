@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1340';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1405';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -748,6 +748,87 @@
     }
   }
 
+  // ===== Caminhos aprendidos (atalhos guardados no PC) =====
+  let atalhosAprendidos = [];
+  async function carregarAtalhos() {
+    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
+    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
+    if (!base || !token) return;
+    try {
+      const r = await fetch(base + '/api/atalhos', { headers: { 'X-Token': token }, cache: 'no-store' });
+      if (r.ok) atalhosAprendidos = await r.json();
+    } catch (_) {}
+  }
+  function atalhosParaPrompt() {
+    if (!atalhosAprendidos.length) return 'nenhum ainda.';
+    return 'quando o pedido for um destes, NÃO mande tarefa nova para o Antigravity: inclua no final [[CMD:{"action":"atalho","id":"<id>"}]] e avise que já sabe fazer. Lista: ' +
+      atalhosAprendidos.map((a) => `id ${a.id} = "${a.nome}"`).join('; ') + '.';
+  }
+  async function resumirResultadoAtalho(saida) {
+    try {
+      const r = await perguntarIA([
+        { role: 'system', content: 'Você é o Claudinho. Explique para a Dara, em português do Brasil, em 1 ou 2 frases curtas e naturais, o resultado destes comandos que você rodou no PC. Sem markdown.' },
+        { role: 'user', content: String(saida).slice(-2500) },
+      ], 200);
+      return String(r || '').trim();
+    } catch (_) { return ''; }
+  }
+  setTimeout(carregarAtalhos, 3000);
+
+  // Vai buscando o andamento do job no PC até terminar; se a internet cair, continua tentando
+  async function acompanharJobAgy(base, token, jobId, tratar) {
+    let desde = 0;
+    let falhas = 0;
+    const inicio = Date.now();
+    for (;;) {
+      try {
+        const r = await fetch(`${base}/api/job?id=${encodeURIComponent(jobId)}&desde=${desde}`, { headers: { 'X-Token': token }, cache: 'no-store' });
+        if (r.status === 404) throw new Error('job-sumiu');
+        if (r.status === 401) throw new Error('token');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const d = await r.json();
+        for (const ev of d.eventos || []) { try { tratar(ev); } catch (_) {} }
+        desde = d.total;
+        falhas = 0;
+        if (d.estado === 'pronto') return;
+      } catch (err) {
+        if (err.message === 'job-sumiu' || err.message === 'token') throw err;
+        falhas++;
+        if (falhas === 3) logSerial('AGY', 'Sem conexão com o PC agora; continuo tentando...', 'warn');
+      }
+      if (Date.now() - inicio > 45 * 60000) throw new Error('demorou demais');
+      await new Promise((ok) => setTimeout(ok, falhas ? 4000 : 2000));
+    }
+  }
+
+  // Se o app foi fechado no meio de uma tarefa, ao abrir de novo ele busca a resposta que ficou no PC
+  async function retomarJobAgy() {
+    const jobId = (() => { try { return localStorage.getItem('claudinho_job_agy'); } catch (_) { return null; } })();
+    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
+    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
+    if (!jobId || !base || !token || isWorkingOnTask) return;
+    isWorkingOnTask = true;
+    const porAgente = {};
+    try {
+      logSerial('AGY', 'Retomando a tarefa do Antigravity que ficou em andamento...', 'sys');
+      await acompanharJobAgy(base, token, jobId, (ev) => {
+        if (ev.type === 'progresso') avisarProgressoAgy(ev.data);
+        else if (ev.type === 'text' && ev.agent) porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
+      });
+      let r = String(porAgente.resposta || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
+      if (r.length > 600) r = r.slice(0, 600).replace(/\s+\S*$/, '') + '...';
+      r = await traduzirSeIngles(r);
+      replyLine.textContent = r || 'O Antigravity terminou a tarefa anterior.';
+      await speakText(r ? 'Sobre a tarefa que você pediu antes, o Antigravity respondeu: ' + r : 'O Antigravity terminou a tarefa que você pediu antes.');
+    } catch (err) {
+      logSerial('AGY', `Não deu para retomar a tarefa (${err.message}).`, 'warn');
+    } finally {
+      isWorkingOnTask = false;
+      try { localStorage.removeItem('claudinho_job_agy'); } catch (_) {}
+    }
+  }
+  setTimeout(retomarJobAgy, 4000);
+
   async function sendToAntigravity(task) {
     passoAgy = 0;
     ultimoProgressoFalado = 0;
@@ -773,39 +854,31 @@
     const porAgente = {};
     let ultimoAgente = '';
     try {
-      const res = await fetch(base + '/api/send', {
+      // Tarefa vira um "job" no PC: se o iPhone cair ou o app fechar, o Antigravity continua e a resposta fica guardada
+      const resIni = await fetch(base + '/api/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Token': token },
-        body: JSON.stringify({ text: taskFinal }),
+        body: JSON.stringify({ text: taskFinal, job: true }),
       });
-      if (res.status === 401) throw new Error('token');
-      if (res.status === 409) throw new Error('ocupado');
-      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf('\n')) >= 0) {
-          const linha = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!linha) continue;
-          let ev;
-          try { ev = JSON.parse(linha); } catch (_) { continue; }
-          if (ev.type === 'status') {
-            replyLine.textContent = ev.data;
-            logSerial('AGY', ev.data, 'warn');
-          } else if (ev.type === 'progresso') {
-            avisarProgressoAgy(ev.data);
-          } else if (ev.type === 'text' && ev.agent) {
-            porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
-            ultimoAgente = ev.agent;
-          }
+      if (resIni.status === 401) throw new Error('token');
+      if (resIni.status === 409) throw new Error('ocupado');
+      if (!resIni.ok) throw new Error('HTTP ' + resIni.status);
+      const { id: jobId } = await resIni.json();
+      try { localStorage.setItem('claudinho_job_agy', jobId); } catch (_) {}
+      await acompanharJobAgy(base, token, jobId, (ev) => {
+        if (ev.type === 'status') {
+          replyLine.textContent = ev.data;
+          logSerial('AGY', ev.data, 'warn');
+        } else if (ev.type === 'progresso') {
+          avisarProgressoAgy(ev.data);
+        } else if (ev.type === 'text' && ev.agent) {
+          porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
+          ultimoAgente = ev.agent;
         }
-      }
+      });
+      try { localStorage.removeItem('claudinho_job_agy'); } catch (_) {}
+      if (porAgente.atalho && !porAgente.resposta) porAgente.resposta = await resumirResultadoAtalho(porAgente.atalho);
+      carregarAtalhos();
       // A resposta final do Antigravity vem do hub como agente 'resposta' (lida da conversa dele)
       const bruto = (porAgente.resposta || porAgente[ultimoAgente] || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
       let resumo = bruto.length > 600 ? bruto.slice(0, 600).replace(/\s+\S*$/, '') + '...' : bruto;
@@ -1919,6 +1992,7 @@ Personalidade e jeito de falar:
 - Mantenha as respostas curtas e faladas naturalmente (1 a 3 frases), sem markdown, asteriscos ou listas.
 - Para mudar a expressão dos seus 2 olhinhos, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal).
 - REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Uai, vou vê... peraí!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
+- CAMINHOS JÁ APRENDIDOS: ${atalhosParaPrompt()}
 - REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Bão, já tô fazendo~") e mande a tarefa direto para o Antigravity.
 - TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
     const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade. Responda SÓ ao que ela disse agora: não retome assuntos, pedidos ou pendências antigas (nem pergunte de novo sobre eles) a menos que ela mesma toque no assunto.';
@@ -2063,6 +2137,9 @@ Personalidade e jeito de falar:
           } else if (cmd.action === 'antigravity' && cmd.task) {
             autoAntigravityTask = String(cmd.task).trim();
             logSerial('AGY', `Delegação automática ao Antigravity: "${autoAntigravityTask}"`, 'sys');
+          } else if (cmd.action === 'atalho' && cmd.id) {
+            autoAntigravityTask = '#atalho:' + String(cmd.id).trim();
+            logSerial('AGY', `Usando caminho aprendido: ${cmd.id}`, 'sys');
           } else if (cmd.action === 'ask_confirm' && cmd.task) {
             // A Dara já autoriza tudo: em vez de esperar o "sim", executa direto no Antigravity
             pendingAuthAction = null;
