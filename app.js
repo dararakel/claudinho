@@ -1415,19 +1415,40 @@
     drawRoundedEye(leftX, centerY, eyeState.leftW, curLH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltLeft, eyeState.happyCurve, isHeart, isAsleep, isAngry ? 1 : 0);
     drawRoundedEye(rightX, centerY, eyeState.rightW, curRH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltRight, eyeState.happyCurve, isHeart, isAsleep, isAngry ? -1 : 0);
 
-    // Sleeping animation: cute breathing bubble/droplet rising and lowering (NO nose!)
+    // Sleeping animation: ONLY closed eyes + lowered breathing droplet + floating blue Zzz!
     if (isAsleep) {
-      drawSleepDroplet(w / 2 + 10, centerY + 34, phase);
-    }
-
-    // Laptop + thought cloud ONLY when Antigravity / Claude on PC is actively working!
-    if (!isAsleep && isWorkingAtPc) {
+      drawSleepDroplet(w / 2 + 10, centerY + 62, phase);
+      drawSleepZzz(w * 0.71, centerY - 26, phase);
+    } else if (isWorkingAtPc) {
+      // Laptop + thought cloud ONLY when Antigravity / Claude on PC is actively working!
       drawThoughtCloud(w * 0.72, h * 0.17 + Math.sin(phase * 1.6) * 4.5, phase);
       drawWorkingLaptop(w * 0.5, h * 0.77, phase);
-    } else if (!isAsleep && isThinkingOnly) {
+    } else if (isThinkingOnly) {
       // Normal brief chat thinking: only thought cloud, no laptop
       drawThoughtCloud(w * 0.72, h * 0.21 + Math.sin(phase * 1.6) * 4.5, phase);
     }
+  }
+
+  function drawSleepZzz(startX, startY, t) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < 3; i++) {
+      // Staggered 0..1 loop for each floating "Z"
+      const p = ((t * 0.22 + i * 0.33) % 1);
+      const x = startX + p * 36 + Math.sin(p * Math.PI * 2 + i) * 6;
+      const y = startY - p * 62;
+      const alpha = p < 0.2 ? p / 0.2 : p > 0.75 ? (1 - p) / 0.25 : 1;
+      const size = Math.round(14 + p * 16);
+
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.92));
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
+      ctx.fillText('Z', x, y);
+    }
+    ctx.restore();
   }
 
   function drawSleepDroplet(cx, cy, t) {

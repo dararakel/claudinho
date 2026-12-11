@@ -1,5 +1,5 @@
-const CACHE_NAME = 'claudinho-pwa-v14';
-const ASSETS = ['./', './index.html', './style.css?v=6', './app.js?v=20261211-1439', './manifest.json?v=6', './icon.svg?v=6'];
+const CACHE_NAME = 'claudinho-pwa-v15';
+const ASSETS = ['./', './index.html', './style.css?v=6', './app.js?v=20261211-1446', './manifest.json?v=6', './icon.svg?v=6'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
