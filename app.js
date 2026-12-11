@@ -1233,6 +1233,47 @@
       if (p && p.catch) p.catch((e) => { limpar(); reject(e); });
     });
   }
+  async function falarVozNeuralPeloPC(texto, voz) {
+    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
+    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
+    if (!base || !token) return false;
+    const ctrl = new AbortController();
+    const limite = setTimeout(() => ctrl.abort(), 12000);
+    let r;
+    try {
+      r = await fetch(base + '/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Token': token },
+        body: JSON.stringify({ text: texto, voice: voz || 'pt-BR-AntonioNeural' }),
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(limite);
+    }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const blob = await r.blob();
+    if (!isSpeaking) return true;
+    const url = URL.createObjectURL(blob);
+    logSerial('ES8311', `Voz Neural (${voz || 'pt-BR-AntonioNeural'}) vinda do PC`, 'sys');
+    try {
+      if (IS_IOS && iosPlayer) {
+        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
+        await tocarNoPlayer(url);
+      } else {
+        await new Promise((ok, falha) => {
+          const a = new Audio(url);
+          currentAudio = a;
+          a.onended = () => { currentAudio = null; ok(); };
+          a.onerror = () => { currentAudio = null; falha(new Error('audio-erro')); };
+          const p = a.play();
+          if (p && p.catch) p.catch(falha);
+        });
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    return true;
+  }
   function melhorVozPtBR() {
     const vozes = window.speechSynthesis.getVoices().filter((v) => /^pt[-_]?br/i.test(v.lang) || /^pt/i.test(v.lang));
     const nota = (v) => (/premium|enhanced|aprimorad|neural|natural/i.test(v.name) ? 10 : 0)
@@ -1377,6 +1418,20 @@
     } catch (err) {
       if (!IS_STATIC_HOST) {
         logSerial('ES8311', `Fallback TTS local (${err.message})`, 'warn');
+      }
+      // Voz Antônio Neural (a mesma do PC): pede o MP3 ao hub da Marola pelo túnel
+      if (IS_STATIC_HOST) {
+        if (speakWatchdog) clearTimeout(speakWatchdog);
+        speakWatchdog = setTimeout(() => { if (isSpeaking) finishSpeaking(); }, Math.max(20000, String(text || '').length * 160));
+        try {
+          const falouNeural = await falarVozNeuralPeloPC(text, selectedVoice);
+          if (falouNeural) {
+            if (isSpeaking) finishSpeaking();
+            return;
+          }
+        } catch (eN) {
+          logSerial('ES8311', `Voz neural do PC indisponível (${eN.message || eN}); usando a do aparelho`, 'warn');
+        }
       }
       if (IS_IOS && 'speechSynthesis' in window) {
         // Primeiro a voz humanizada do iPhone (a que ela gosta); o MP3 só entra se ela não começar a falar
