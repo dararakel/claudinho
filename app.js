@@ -1,6 +1,6 @@
 (() => {
   // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-1210';
+  const CLAUDINHO_VERSAO = 'v2026.12.11-1215';
   (() => {
     const mostrar = () => {
       if (document.getElementById('versaoClaudinho')) return;
@@ -136,7 +136,7 @@
     try {
       const conversa = staticHistory.slice(-16).map((m) => (m.role === 'user' ? 'Pessoa: ' : 'Claudinho: ') + m.content).join('\n');
       const novo = await perguntarIA([
-        { role: 'system', content: 'Você mantém as anotações de memória do Claudinho, assistente da casa. Junte as anotações antigas com o que há de novo na conversa. Guarde só fatos duradouros e úteis: nomes, preferências, combinados, pedidos, assuntos em andamento, datas. Descarte conversa fiada. Responda só com as anotações em português, em frases curtas separadas por " | ", no máximo 1500 caracteres.' },
+        { role: 'system', content: 'Você mantém as anotações de memória do Claudinho, assistente da casa. Junte as anotações antigas com o que há de novo na conversa. Guarde só fatos duradouros sobre a Dara, a família e a casa: nomes, preferências, combinados, aparelhos, datas importantes. NÃO guarde: pendências, tarefas, pedidos já feitos ou esperando confirmação, filmes/coisas pedidas uma vez, e nada sobre limitações ou o que o Claudinho não consegue fazer. Se uma anotação antiga for desse tipo, apague. Descarte conversa fiada. Responda só com as anotações em português, em frases curtas separadas por " | ", no máximo 1500 caracteres.' },
         { role: 'user', content: `Anotações antigas:\n${memoriaLonga || '(nenhuma)'}\n\nConversa recente:\n${conversa}` },
       ], 600);
       const limpo = String(novo || '').replace(/\s+/g, ' ').trim().slice(0, 1800);
@@ -1871,8 +1871,8 @@ Personalidade e jeito de falar:
 - REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Uai, vou vê... peraí!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
 - REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Bão, já tô fazendo~") e mande a tarefa direto para o Antigravity.
 - TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
-    const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade.';
-    const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-20), { role: 'user', content: clean }];
+    const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade. Responda SÓ ao que ela disse agora: não retome assuntos, pedidos ou pendências antigas (nem pergunte de novo sobre eles) a menos que ela mesma toque no assunto.';
+    const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-10), { role: 'user', content: clean }];
 
     let rawReply = '';
     let providerLabel = 'Pollinations AI (100% Grátis)';
