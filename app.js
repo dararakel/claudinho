@@ -1,155 +1,20 @@
 (() => {
-  // Versão do app: aparece sempre no canto da tela. Atualize a cada mudança.
-  const CLAUDINHO_VERSAO = 'v2026.12.11-0914';
-  (() => {
-    const mostrar = () => {
-      if (document.getElementById('versaoClaudinho')) return;
-      const el = document.createElement('div');
-      el.id = 'versaoClaudinho';
-      el.textContent = CLAUDINHO_VERSAO;
-      el.style.cssText = 'position:fixed;left:8px;bottom:calc(6px + env(safe-area-inset-bottom));z-index:99999;font:11px/1.2 ui-monospace,Menlo,monospace;color:rgba(255,255,255,.45);pointer-events:none;';
-      document.body.appendChild(el);
-    };
-    if (document.body) mostrar(); else document.addEventListener('DOMContentLoaded', mostrar);
-  })();
   const SESSION_ID = 'claudinho-' + Math.random().toString(36).slice(2, 8);
   const IS_STATIC_HOST = !['localhost', '127.0.0.1'].includes(window.location.hostname);
-  // Memória das conversas (fica guardada no aparelho, sobrevive a fechar o app)
-  const HIST_KEY = 'claudinho_historico';
-  const MEM_KEY = 'claudinho_memoria';
-  const HIST_MAX = 40;
-  const staticHistory = (() => {
-    try {
-      const h = JSON.parse(localStorage.getItem(HIST_KEY) || '[]');
-      return Array.isArray(h) ? h.filter((m) => m && m.role && typeof m.content === 'string').slice(-HIST_MAX) : [];
-    } catch (_) { return []; }
-  })();
-  let memoriaLonga = (() => { try { return localStorage.getItem(MEM_KEY) || ''; } catch (_) { return ''; } })();
-  let trocasDesdeResumo = Number((() => { try { return localStorage.getItem('claudinho_trocas') || '0'; } catch (_) { return '0'; } })()) || 0;
-  let resumindoMemoria = false;
-
-  function salvarHistorico(semNuvem) {
-    try {
-      localStorage.setItem(HIST_KEY, JSON.stringify(staticHistory.slice(-HIST_MAX)));
-      localStorage.setItem('claudinho_trocas', String(trocasDesdeResumo));
-      localStorage.setItem('claudinho_hist_ts', String(Date.now()));
-    } catch (_) {}
-    if (!semNuvem) agendarNuvem();
-  }
-
-  // ===== Memória na nuvem (Supabase do projeto motora) =====
-  // Só quem tem a "chave da memória" lê/grava. Use a mesma chave em outro aparelho para ter a mesma memória.
-  const SUPA_URL = 'https://epswrtcwszhbapaxdpzz.supabase.co';
-  const SUPA_KEY = 'sb_publishable__oIByVcuA-IHdsxR9rgY9Q_Iersnb3R';
-  function chaveMemoria() {
-    let k = '';
-    try { k = (localStorage.getItem('claudinho_nuvem_chave') || '').trim(); } catch (_) {}
-    if (k.length < 16) {
-      const bytes = new Uint8Array(18);
-      crypto.getRandomValues(bytes);
-      k = 'claudinho-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      try { localStorage.setItem('claudinho_nuvem_chave', k); } catch (_) {}
-    }
-    return k;
-  }
-  async function rpcSupabase(funcao, corpo) {
-    const r = await fetch(`${SUPA_URL}/rest/v1/rpc/${funcao}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}` },
-      body: JSON.stringify(corpo),
-    });
-    if (!r.ok) throw new Error('Supabase HTTP ' + r.status);
-    const txt = await r.text();
-    return txt ? JSON.parse(txt) : null;
-  }
-  let timerNuvem = null;
-  function agendarNuvem() {
-    if (timerNuvem) clearTimeout(timerNuvem);
-    timerNuvem = setTimeout(salvarNaNuvem, 1500);
-  }
-  async function salvarNaNuvem() {
-    timerNuvem = null;
-    try {
-      await rpcSupabase('claudinho_salvar', { p_chave: chaveMemoria(), p_historico: staticHistory.slice(-HIST_MAX), p_memoria: memoriaLonga || '' });
-      logSerial('NUVEM', 'Memória salva no Supabase.', 'sys');
-    } catch (err) {
-      logSerial('NUVEM', `Não consegui salvar a memória na nuvem (${err.message}).`, 'warn');
-    }
-  }
-  async function carregarDaNuvem() {
-    try {
-      const d = await rpcSupabase('claudinho_ler', { p_chave: chaveMemoria() });
-      if (!d) return;
-      const tsNuvem = d.atualizado_em ? Date.parse(d.atualizado_em) : 0;
-      const tsLocal = Number(localStorage.getItem('claudinho_hist_ts') || '0') || 0;
-      const temNaNuvem = (Array.isArray(d.historico) && d.historico.length) || d.memoria;
-      if (temNaNuvem && tsNuvem >= tsLocal) {
-        staticHistory.length = 0;
-        (d.historico || []).filter((m) => m && m.role && typeof m.content === 'string').slice(-HIST_MAX).forEach((m) => staticHistory.push(m));
-        memoriaLonga = d.memoria || '';
-        try { localStorage.setItem(MEM_KEY, memoriaLonga); } catch (_) {}
-        salvarHistorico(true);
-        logSerial('NUVEM', `Memória carregada do Supabase (${staticHistory.length} mensagens).`, 'info');
-      } else if (staticHistory.length || memoriaLonga) {
-        salvarNaNuvem();
-      }
-    } catch (err) {
-      logSerial('NUVEM', `Sem acesso à memória na nuvem agora (${err.message}); usando a do aparelho.`, 'warn');
-    }
-  }
-
-  async function perguntarIA(messages, maxTokens) {
-    const chave = (localStorage.getItem('muse_api_key_groq') || '').trim();
-    if (chave) {
-      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${chave}` },
-        body: JSON.stringify({ model: cachedStaticGroqModel || 'llama-3.1-8b-instant', messages, temperature: 0.2, max_tokens: maxTokens }),
-      });
-      if (!r.ok) throw new Error('Groq HTTP ' + r.status);
-      const d = await r.json();
-      return d?.choices?.[0]?.message?.content || '';
-    }
-    const r = await fetch('https://text.pollinations.ai/openai', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai', messages, temperature: 0.2, max_tokens: maxTokens }),
-    });
-    if (!r.ok) throw new Error('Pollinations HTTP ' + r.status);
-    const d = await r.json();
-    return d?.choices?.[0]?.message?.content || '';
-  }
-
-  // De tempos em tempos, guarda o que importa das conversas num resumo que nunca se perde
-  async function atualizarMemoriaLonga() {
-    if (resumindoMemoria) return;
-    resumindoMemoria = true;
-    try {
-      const conversa = staticHistory.slice(-16).map((m) => (m.role === 'user' ? 'Pessoa: ' : 'Claudinho: ') + m.content).join('\n');
-      const novo = await perguntarIA([
-        { role: 'system', content: 'Você mantém as anotações de memória do Claudinho, assistente da casa. Junte as anotações antigas com o que há de novo na conversa. Guarde só fatos duradouros e úteis: nomes, preferências, combinados, pedidos, assuntos em andamento, datas. Descarte conversa fiada. Responda só com as anotações em português, em frases curtas separadas por " | ", no máximo 1500 caracteres.' },
-        { role: 'user', content: `Anotações antigas:\n${memoriaLonga || '(nenhuma)'}\n\nConversa recente:\n${conversa}` },
-      ], 600);
-      const limpo = String(novo || '').replace(/\s+/g, ' ').trim().slice(0, 1800);
-      if (limpo) {
-        memoriaLonga = limpo;
-        localStorage.setItem(MEM_KEY, memoriaLonga);
-        trocasDesdeResumo = 0;
-        salvarHistorico();
-        logSerial('MEMÓRIA', 'Anotações de memória atualizadas.', 'sys');
-      }
-    } catch (err) {
-      logSerial('MEMÓRIA', `Não consegui atualizar a memória agora (${err.message}).`, 'warn');
-    } finally {
-      resumindoMemoria = false;
-    }
-  }
+  const staticHistory = [];
   let cachedStaticGroqModel = null;
 
-  // Register PWA Service Worker
+  // Register PWA Service Worker & auto-reload when a new version activates
   if ('serviceWorker' in navigator) {
+    let reloadedForSw = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!reloadedForSw) {
+        reloadedForSw = true;
+        window.location.reload();
+      }
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=5').then((reg) => reg.update().catch(() => {})).catch(() => {});
     });
   }
 
@@ -551,95 +416,6 @@
     }
   }
   syncProviderUI();
-
-  // ===== Antigravity no PC (hub) — campos na engrenagem =====
-  function criarCampoHub(id, placeholder, chave, tipo) {
-    if (!aiApiKey || document.getElementById(id)) return;
-    const inp = document.createElement('input');
-    inp.id = id;
-    inp.type = tipo;
-    inp.placeholder = placeholder;
-    inp.className = aiApiKey.className.replace('hidden', '').trim();
-    inp.style.display = 'block';
-    inp.style.marginTop = '6px';
-    inp.autocomplete = 'off';
-    inp.value = localStorage.getItem(chave) || '';
-    inp.addEventListener('input', () => localStorage.setItem(chave, inp.value.trim()));
-    const ref = document.getElementById('hubTokenInput') || document.getElementById('hubUrlInput') || aiApiKey;
-    ref.insertAdjacentElement('afterend', inp);
-  }
-  criarCampoHub('hubUrlInput', 'Endereço do PC (Antigravity) — https://....trycloudflare.com', 'claudinho_hub_url', 'url');
-  criarCampoHub('hubTokenInput', 'Token do PC (config.json do hub)', 'claudinho_hub_token', 'password');
-  chaveMemoria();
-  criarCampoHub('memChaveInput', 'Chave da memória (use a mesma em outro aparelho)', 'claudinho_nuvem_chave', 'text');
-  (() => {
-    const campo = document.getElementById('memChaveInput');
-    if (campo) campo.addEventListener('change', () => { if (campo.value.trim().length >= 16) carregarDaNuvem(); });
-  })();
-  carregarDaNuvem();
-
-  async function sendToAntigravity(task) {
-    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
-    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
-    if (!base || !token) {
-      const msg = 'Para eu usar o Antigravity, coloque o endereço do PC e o token na engrenagem.';
-      replyLine.textContent = msg;
-      speakText(msg);
-      return;
-    }
-    replyLine.textContent = 'Mandei para o Antigravity no PC...';
-    logSerial('AGY', `Tarefa enviada ao Antigravity: "${task}"`, 'sys');
-    speakText('Mandei para o Antigravity no PC. Já te conto.');
-    const porAgente = {};
-    let ultimoAgente = '';
-    try {
-      const res = await fetch(base + '/api/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Token': token },
-        body: JSON.stringify({ text: task }),
-      });
-      if (res.status === 401) throw new Error('token');
-      if (res.status === 409) throw new Error('ocupado');
-      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf('\n')) >= 0) {
-          const linha = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!linha) continue;
-          let ev;
-          try { ev = JSON.parse(linha); } catch (_) { continue; }
-          if (ev.type === 'status') {
-            replyLine.textContent = ev.data;
-            logSerial('AGY', ev.data, 'warn');
-          } else if (ev.type === 'text' && ev.agent) {
-            porAgente[ev.agent] = (porAgente[ev.agent] || '') + ev.data;
-            ultimoAgente = ev.agent;
-          }
-        }
-      }
-      const bruto = (porAgente[ultimoAgente] || '').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
-      const resumo = bruto.length > 320 ? '...' + bruto.slice(-320) : bruto;
-      replyLine.textContent = resumo || 'O Antigravity terminou.';
-      logSerial('AGY', 'Tarefa concluída.', 'info');
-      await speakText(resumo ? 'O Antigravity terminou. ' + resumo : 'O Antigravity terminou a tarefa.');
-    } catch (err) {
-      const msg = err.message === 'token'
-        ? 'O token do PC está errado. Confira na engrenagem.'
-        : err.message === 'ocupado'
-          ? 'O Antigravity ainda está fazendo a tarefa anterior. Tenta de novo daqui a pouco.'
-          : 'Não consegui falar com o PC. Veja se o hub e o túnel estão ligados na Marola.';
-      replyLine.textContent = msg;
-      logSerial('AGY', `Falha: ${err.message}`, 'err');
-      await speakText(msg);
-    }
-  }
 
   // App State
   let uiState = 'idle'; // idle | listening | thinking | speaking
@@ -1132,6 +908,50 @@
     const isAngry = !isAsleep && expr === 'angry';
     drawRoundedEye(leftX, centerY, eyeState.leftW, curLH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltLeft, eyeState.happyCurve, isHeart, isAsleep, isAngry ? 1 : 0);
     drawRoundedEye(rightX, centerY, eyeState.rightW, curRH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltRight, eyeState.happyCurve, isHeart, isAsleep, isAngry ? -1 : 0);
+
+    // Cute floating thought cloud whenever Claudinho is thinking!
+    if (!isAsleep && expr === 'thinking') {
+      drawThoughtCloud(w * 0.72, h * 0.22 + Math.sin(phase * 1.6) * 5, phase);
+    }
+  }
+
+  function drawThoughtCloud(cx, cy, t) {
+    ctx.save();
+    const glowColor = '#c084fc';
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = '#e9d5ff';
+
+    // Trailing thought bubble dots leading up from the eyes
+    const bob1 = Math.sin(t * 2.4) * 2.5;
+    const bob2 = Math.sin(t * 2.4 + 0.8) * 2.5;
+    ctx.beginPath();
+    ctx.arc(cx - 46, cy + 44 + bob1, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx - 32, cy + 30 + bob2, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fluffy cloud silhouette (overlapping circles)
+    ctx.beginPath();
+    ctx.arc(cx - 22, cy + 4, 17, 0, Math.PI * 2);
+    ctx.arc(cx - 4, cy - 10, 21, 0, Math.PI * 2);
+    ctx.arc(cx + 18, cy - 4, 18, 0, Math.PI * 2);
+    ctx.arc(cx + 26, cy + 8, 14, 0, Math.PI * 2);
+    ctx.arc(cx + 2, cy + 10, 17, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3 animated pulsing dots inside the cloud
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#581c87';
+    for (let i = 0; i < 3; i++) {
+      const bounce = Math.max(0, Math.sin(t * 3.5 - i * 0.9)) * 4.5;
+      ctx.beginPath();
+      ctx.arc(cx - 12 + i * 13, cy + 3 - bounce, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
   drawFace();
 
@@ -1139,7 +959,6 @@
   // Text-to-Speech (Neural PT-BR via /api/tts — Natural Human Voice!)
   // =========================================================================
   function stopCurrentSpeech() {
-    try { if (typeof iosPlayer !== 'undefined' && iosPlayer && !iosPlayer.paused) iosPlayer.pause(); } catch (_) {}
     if (currentAudio) {
       try {
         currentAudio.pause();
@@ -1148,7 +967,7 @@
       currentAudio = null;
     }
     if ('speechSynthesis' in window) {
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
+      window.speechSynthesis.cancel();
     }
   }
 
@@ -1162,8 +981,8 @@
       speechUnlocked = true;
       try {
         window.speechSynthesis.getVoices();
-        const u = new SpeechSynthesisUtterance('oi');
-        u.volume = 0.01; // iPhone ignora frase vazia: precisa de texto de verdade para destravar a voz
+        const u = new SpeechSynthesisUtterance('');
+        u.volume = 0;
         u.lang = 'pt-BR';
         window.speechSynthesis.speak(u);
       } catch (_) {}
@@ -1176,192 +995,7 @@
     window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
   }
 
-  // iPhone: com o microfone aberto o iOS manda o som para o alto-falante de ligação (mudo/baixinho).
-  // Por isso, no iPhone, desligamos o microfone enquanto o Claudinho fala e religamos depois.
-  const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-  // iPhone: a voz do sistema (speechSynthesis) costuma ficar muda no app da tela de início
-  // e respeita a chave do silencioso. Então no iPhone falamos tocando um MP3 num <audio>
-  // que é destravado no primeiro toque e reaproveitado sempre (o iOS só deixa tocar depois sem toque assim).
-  if (IS_IOS) {
-    try {
-      const metaRef = document.createElement('meta');
-      metaRef.name = 'referrer';
-      metaRef.content = 'no-referrer';
-      document.head.appendChild(metaRef);
-    } catch (_) {}
-  }
-  const iosPlayer = IS_IOS ? new Audio() : null;
-  if (iosPlayer) {
-    iosPlayer.preload = 'auto';
-    iosPlayer.setAttribute('playsinline', '');
-  }
-  function wavSilencioso() {
-    const n = 800, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
-    const w = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
-    w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
-    d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
-    d.setUint32(24, 8000, true); d.setUint32(28, 16000, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true);
-    w(36, 'data'); d.setUint32(40, n * 2, true);
-    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
-  }
-  let iosPlayerUnlocked = false;
-  function destravarPlayerIOS() {
-    if (!iosPlayer || iosPlayerUnlocked) return;
-    iosPlayer.src = wavSilencioso();
-    const p = iosPlayer.play();
-    if (p && p.then) p.then(() => { iosPlayerUnlocked = true; }).catch(() => {});
-    else iosPlayerUnlocked = true;
-  }
-  ['touchend', 'click'].forEach((ev) => document.addEventListener(ev, destravarPlayerIOS, { passive: true }));
-
-  function partesDaFala(texto) {
-    const limpo = String(texto || '')
-      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
-      .replace(/[*_#`~]+/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const partes = [];
-    let resto = limpo;
-    while (resto.length > 180) {
-      let corte = Math.max(resto.lastIndexOf('. ', 180), resto.lastIndexOf('! ', 180), resto.lastIndexOf('? ', 180), resto.lastIndexOf(', ', 180));
-      if (corte < 60) corte = resto.lastIndexOf(' ', 180);
-      if (corte < 1) corte = 180;
-      partes.push(resto.slice(0, corte + 1).trim());
-      resto = resto.slice(corte + 1).trim();
-    }
-    if (resto) partes.push(resto);
-    return partes;
-  }
-  function tocarNoPlayer(url) {
-    return new Promise((resolve, reject) => {
-      const fim = () => { limpar(); resolve(); };
-      const erro = () => { limpar(); reject(new Error('audio-erro')); };
-      const limpar = () => { iosPlayer.removeEventListener('ended', fim); iosPlayer.removeEventListener('error', erro); };
-      iosPlayer.addEventListener('ended', fim);
-      iosPlayer.addEventListener('error', erro);
-      iosPlayer.src = url;
-      iosPlayer.volume = 1;
-      const p = iosPlayer.play();
-      if (p && p.catch) p.catch((e) => { limpar(); reject(e); });
-    });
-  }
-  async function falarVozNeuralPeloPC(texto, voz) {
-    const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
-    const token = (localStorage.getItem('claudinho_hub_token') || '').trim();
-    if (!base || !token) return false;
-    const ctrl = new AbortController();
-    const limite = setTimeout(() => ctrl.abort(), 12000);
-    let r;
-    try {
-      r = await fetch(base + '/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Token': token },
-        body: JSON.stringify({ text: texto, voice: voz || 'pt-BR-AntonioNeural' }),
-        signal: ctrl.signal,
-      });
-    } finally {
-      clearTimeout(limite);
-    }
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const blob = await r.blob();
-    if (!isSpeaking) return true;
-    const url = URL.createObjectURL(blob);
-    logSerial('ES8311', `Voz Neural (${voz || 'pt-BR-AntonioNeural'}) vinda do PC`, 'sys');
-    try {
-      if (IS_IOS && iosPlayer) {
-        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
-        await tocarNoPlayer(url);
-      } else {
-        await new Promise((ok, falha) => {
-          const a = new Audio(url);
-          currentAudio = a;
-          a.onended = () => { currentAudio = null; ok(); };
-          a.onerror = () => { currentAudio = null; falha(new Error('audio-erro')); };
-          const p = a.play();
-          if (p && p.catch) p.catch(falha);
-        });
-      }
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-    return true;
-  }
-  function melhorVozPtBR() {
-    const vozes = window.speechSynthesis.getVoices().filter((v) => /^pt[-_]?br/i.test(v.lang) || /^pt/i.test(v.lang));
-    const nota = (v) => (/premium|enhanced|aprimorad|neural|natural/i.test(v.name) ? 10 : 0)
-      + (/pt[-_]br/i.test(v.lang) ? 5 : 0)
-      + (/luciana|felipe|francisca|antonio|google/i.test(v.name) ? 3 : 0)
-      + (v.localService ? 1 : 0);
-    return vozes.sort((a, b) => nota(b) - nota(a))[0] || null;
-  }
-  function falarVozSistemaIOS(texto) {
-    return new Promise((resolve) => {
-      let comecou = false;
-      let terminou = false;
-      const acabar = (ok) => { if (!terminou) { terminou = true; resolve(ok); } };
-      try {
-        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
-        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
-        const limpo = String(texto || '').replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').replace(/[*_#`~]+/g, '').replace(/\s+/g, ' ').trim();
-        const u = new SpeechSynthesisUtterance(limpo || String(texto || ''));
-        u.lang = 'pt-BR';
-        u.volume = 1;
-        u.rate = 1.0;
-        u.pitch = 1.0;
-        const voz = melhorVozPtBR();
-        if (voz) u.voice = voz;
-        logSerial('ES8311', `Voz humanizada do iPhone (${voz ? voz.name : 'padrão'})`, 'sys');
-        u.onstart = () => { comecou = true; };
-        u.onend = () => acabar(comecou);
-        u.onerror = () => acabar(false);
-        window.speechSynthesis.speak(u);
-        setTimeout(() => { if (!comecou) { try { window.speechSynthesis.cancel(); } catch (_) {} acabar(false); } }, 2500);
-      } catch (_) {
-        acabar(false);
-      }
-    });
-  }
-  async function falarPorAudioIOS(texto) {
-    if (!iosPlayer) throw new Error('sem-player');
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
-    const partes = partesDaFala(texto);
-    if (!partes.length) return;
-    for (const parte of partes) {
-      if (!isSpeaking) return;
-      const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=pt-BR&q=' + encodeURIComponent(parte);
-      await tocarNoPlayer(url);
-    }
-  }
-  let micPausedForSpeech = false;
-  function pauseMicForSpeech() {
-    if (!IS_IOS || !micStream) return;
-    try { micStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
-    try { if (vadProcessor) { vadProcessor.onaudioprocess = null; vadProcessor.disconnect(); } } catch (_) {}
-    try { if (audioCtx) audioCtx.close(); } catch (_) {}
-    micStream = null;
-    audioCtx = null;
-    analyser = null;
-    vadProcessor = null;
-    vadActive = false;
-    vadSpeaking = false;
-    vadChunks = [];
-    micPausedForSpeech = true;
-  }
-  function resumeMicAfterSpeech() {
-    if (!micPausedForSpeech) return;
-    micPausedForSpeech = false;
-    if (!alwaysListening) return;
-    setTimeout(async () => {
-      if (isSpeaking || micStream) return;
-      try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch (_) {}
-      const ok = await initMicVisualizer();
-      if (ok && useWhisperFallback) startVadCapture();
-    }, 350);
-  }
-
   function finishSpeaking() {
-    resumeMicAfterSpeech();
     if (speakWatchdog) {
       clearTimeout(speakWatchdog);
       speakWatchdog = null;
@@ -1384,8 +1018,6 @@
     }
 
     stopCurrentSpeech();
-
-    pauseMicForSpeech();
 
     // Pause native recognition while speaking to prevent echo
     if (recognition && !useWhisperFallback) {
@@ -1432,44 +1064,9 @@
       if (!IS_STATIC_HOST) {
         logSerial('ES8311', `Fallback TTS local (${err.message})`, 'warn');
       }
-      // Voz Antônio Neural (a mesma do PC): pede o MP3 ao hub da Marola pelo túnel
-      if (IS_STATIC_HOST) {
-        if (speakWatchdog) clearTimeout(speakWatchdog);
-        speakWatchdog = setTimeout(() => { if (isSpeaking) finishSpeaking(); }, Math.max(20000, String(text || '').length * 160));
-        try {
-          const falouNeural = await falarVozNeuralPeloPC(text, selectedVoice);
-          if (falouNeural) {
-            if (isSpeaking) finishSpeaking();
-            return;
-          }
-        } catch (eN) {
-          logSerial('ES8311', `Voz neural do PC indisponível (${eN.message || eN}); usando a do aparelho`, 'warn');
-        }
-      }
-      if (IS_IOS && 'speechSynthesis' in window) {
-        // Primeiro a voz humanizada do iPhone (a que ela gosta); o MP3 só entra se ela não começar a falar
-        const falou = await falarVozSistemaIOS(text);
-        if (falou) {
-          if (isSpeaking) finishSpeaking();
-          return;
-        }
-        logSerial('ES8311', 'Voz do sistema não começou a falar; usando o áudio MP3 de reserva', 'warn');
-      }
-      if (IS_IOS) {
-        try {
-          if (speakWatchdog) clearTimeout(speakWatchdog);
-          speakWatchdog = setTimeout(() => { if (isSpeaking) finishSpeaking(); }, Math.max(15000, String(text || '').length * 160));
-          logSerial('ES8311', 'Voz do iPhone via áudio MP3', 'sys');
-          await falarPorAudioIOS(text);
-          if (isSpeaking) finishSpeaking();
-          return;
-        } catch (e2) {
-          logSerial('ES8311', `Áudio MP3 falhou no iPhone (${e2.message || e2}); tentando voz do sistema`, 'warn');
-        }
-      }
       if ('speechSynthesis' in window) {
         try {
-          if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
+          window.speechSynthesis.cancel();
           window.speechSynthesis.resume();
           const cleanSpeak = String(text || '')
             .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
@@ -1492,11 +1089,7 @@
           logSerial('ES8311', `Voz PWA PT-BR (${ptVoice ? ptVoice.name : 'padrão do sistema'})`, 'sys');
           utter.onend = () => finishSpeaking();
           utter.onerror = () => finishSpeaking();
-          // Tiny delay after cancel() fixes a known Android Chrome speechSynthesis silence bug
-          setTimeout(() => {
-            window.speechSynthesis.resume();
-            window.speechSynthesis.speak(utter);
-          }, 60);
+          window.speechSynthesis.speak(utter);
         } catch (_) {
           finishSpeaking();
         }
@@ -1511,8 +1104,7 @@
     const groqKey = hasGroqKey();
     const nowStr = new Date().toLocaleString('pt-BR');
     const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA fofo com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32. Responda em português do Brasil, de forma natural e curta (1 a 3 frases), sem markdown. Para mudar sua expressão, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal). Hora local: ${nowStr}.`;
-    const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade.';
-    const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-20), { role: 'user', content: clean }];
+    const messages = [{ role: 'system', content: sysPrompt }, ...staticHistory.slice(-10), { role: 'user', content: clean }];
 
     let rawReply = '';
     let providerLabel = 'Pollinations AI (100% Grátis)';
@@ -1554,10 +1146,7 @@
     }).trim();
 
     staticHistory.push({ role: 'user', content: clean }, { role: 'assistant', content: reply });
-    if (staticHistory.length > HIST_MAX) staticHistory.splice(0, staticHistory.length - HIST_MAX);
-    trocasDesdeResumo++;
-    salvarHistorico();
-    if (trocasDesdeResumo >= 6) atualizarMemoriaLonga();
+    if (staticHistory.length > 20) staticHistory.splice(0, staticHistory.length - 20);
     return { reply, commands, provider: providerLabel, latencyMs: Date.now() - startMs };
   }
 
@@ -1574,17 +1163,6 @@
     heardLine.textContent = `Você: "${clean}"`;
     replyLine.textContent = 'Pensando...';
     logSerial(source, `Prompt recebido: "${clean}"`, 'info');
-
-    // "Antigravity, ..." -> manda a tarefa para o Antigravity no PC
-    const agMatch = clean.match(/^(?:(?:ei|claudinho)[\s,]+)*anti\s*-?\s*gravi(?:ty|dade|ti)\b[\s,:.!-]*/i);
-    if (agMatch) {
-      try {
-        await sendToAntigravity(clean.slice(agMatch[0].length).trim() || clean);
-      } finally {
-        isProcessingAI = false;
-      }
-      return;
-    }
 
     try {
       let data;
@@ -1981,8 +1559,6 @@
       return true;
     }
     try {
-      // iPhone: a sessão de áudio precisa voltar ao normal antes de pedir o microfone
-      try { if (navigator.audioSession && navigator.audioSession.type !== 'auto') navigator.audioSession.type = 'auto'; } catch (_) {}
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const source = audioCtx.createMediaStreamSource(micStream);
@@ -2221,20 +1797,11 @@
   });
 
   btnResetMem.addEventListener('click', async () => {
-    staticHistory.length = 0;
-    memoriaLonga = '';
-    trocasDesdeResumo = 0;
-    try { localStorage.removeItem(HIST_KEY); localStorage.removeItem(MEM_KEY); localStorage.removeItem('claudinho_trocas'); } catch (_) {}
-    salvarNaNuvem();
-    if (!IS_STATIC_HOST) {
-      try {
-        await fetch('/api/reset', {
+    await fetch('/api/reset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: SESSION_ID }),
     });
-      } catch (_) {}
-    }
     heardLine.textContent = 'Memória limpa!';
     replyLine.textContent = 'Pronto para uma nova conversa.';
     logSerial('MUSE', 'Histórico de conversa reiniciado.', 'warn');

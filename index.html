@@ -2,51 +2,22 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Claudinho — Simulador ESP32-S3 AMOLED 1.75"</title>
-  <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="stylesheet" href="./style.css" />
-  <style id="pwa-limpo">
-    /* Nunca rolar para os lados */
-    html, body { max-width: 100%; overflow-x: hidden; overscroll-behavior-x: none; }
-    *, *::before, *::after { box-sizing: border-box; }
-    img, canvas, video, pre { max-width: 100%; }
-
-    /* Configurações no celular: uma coluna, só o essencial */
-    body.pwa-settings-open .workbench,
-    body.pwa-settings-open .main-grid,
-    body.pwa-settings-open .dev-panel,
-    body.pwa-settings-open .card { max-width: 100vw; min-width: 0; }
-    body.pwa-settings-open .main-grid { display: block; }
-    body.pwa-settings-open .topbar { flex-wrap: wrap; gap: 8px; }
-    body.pwa-settings-open .topbar-actions { flex-wrap: wrap; gap: 8px; }
-    body.pwa-settings-open .ai-config { display: flex; flex-direction: column; gap: 8px; }
-    body.pwa-settings-open .ai-config > *,
-    body.pwa-settings-open input,
-    body.pwa-settings-open select { width: 100%; max-width: 100%; min-width: 0; }
-    body.pwa-settings-open .card { margin-bottom: 12px; }
-    body.pwa-settings-open #serialOutput { white-space: pre-wrap; word-break: break-word; overflow-x: hidden; max-height: 160px; font-size: 11px; }
-
-    body.pwa-settings-open .subtitle,
-    body.pwa-settings-open .topbar-actions > a,
-    body.pwa-settings-open #btnFullscreenEyes,
-    body.pwa-settings-open .board-label-top,
-    body.pwa-settings-open #hardwareChassis,
-    body.pwa-settings-open .dev-panel > .card:nth-child(2),
-    body.pwa-settings-open .dev-panel > .card:nth-child(4),
-    body.pwa-settings-open #micNote,
-    body.pwa-settings-open .password-box,
-    body.pwa-settings-open #aiKeyHelp,
-    body.pwa-settings-open #providerStatus,
-    body.pwa-settings-open .mode-option span { display: none !important; }
-  </style>
+  <link rel="manifest" href="./manifest.json?v=5" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg?v=5" />
+  <link rel="stylesheet" href="./style.css?v=5" />
 </head>
 <body>
+  <script>
+    if (!['localhost', '127.0.0.1'].includes(location.hostname) || window.innerWidth <= 820) {
+      document.body.classList.add('eyes-fullscreen');
+    }
+  </script>
   <!-- Gear button (opens settings/info drawer in PWA / Fullscreen Eyes Mode) -->
   <button id="btnGearToggle" class="exit-fs-btn hidden" title="Configurações e informações do Claudinho">&#9881;</button>
   <div class="workbench">
@@ -156,7 +127,7 @@
         <!-- Always-Listening Mode Card -->
         <div class="card">
           <div class="card-header">
-            <h2>Escuta</h2>
+            <h2>Escuta Contínua (ESP-SR WakeNet)</h2>
             <span class="pill-live" id="listenBadge">PARADO</span>
           </div>
           <div class="mode-grid">
@@ -231,7 +202,7 @@
         <!-- Free AI Bot Configuration -->
         <div class="card">
           <div class="card-header">
-            <h2>IA, voz e PC</h2>
+            <h2>Motor de IA Gratuito</h2>
             <span class="mono-dim" id="providerStatus">Groq Free Tier (Llama 3.3 70B)</span>
           </div>
           <div class="ai-config">
@@ -295,7 +266,7 @@
         <!-- UART0 Serial Monitor -->
         <div class="card serial-card">
           <div class="card-header">
-            <h2>Log</h2>
+            <h2>Monitor Serial UART0 (115200 baud)</h2>
             <button id="btnClearSerial" class="btn-tiny">Limpar</button>
           </div>
           <div class="serial-output" id="serialOutput"></div>
@@ -304,6 +275,6 @@
     </main>
   </div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=5"></script>
 </body>
 </html>

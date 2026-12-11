@@ -707,11 +707,11 @@ body {
 /* PWA Pure-Black 2-Eyes Mode + Top-Right Gear Button (Ideal for Galaxy J7 Prime / Mobile) */
 .exit-fs-btn {
   position: fixed;
-  top: 14px;
-  right: 14px;
+  top: max(18px, env(safe-area-inset-top));
+  right: max(18px, env(safe-area-inset-right));
   z-index: 9999;
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(15, 23, 42, 0.55);
