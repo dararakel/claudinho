@@ -916,7 +916,7 @@
       currentAudio = null;
     }
     if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
     }
   }
 
@@ -930,8 +930,8 @@
       speechUnlocked = true;
       try {
         window.speechSynthesis.getVoices();
-        const u = new SpeechSynthesisUtterance('');
-        u.volume = 0;
+        const u = new SpeechSynthesisUtterance('oi');
+        u.volume = 0.01; // iPhone ignora frase vazia: precisa de texto de verdade para destravar a voz
         u.lang = 'pt-BR';
         window.speechSynthesis.speak(u);
       } catch (_) {}
@@ -944,7 +944,37 @@
     window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
   }
 
+  // iPhone: com o microfone aberto o iOS manda o som para o alto-falante de ligação (mudo/baixinho).
+  // Por isso, no iPhone, desligamos o microfone enquanto o Claudinho fala e religamos depois.
+  const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let micPausedForSpeech = false;
+  function pauseMicForSpeech() {
+    if (!IS_IOS || !micStream) return;
+    try { micStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    try { if (vadProcessor) { vadProcessor.onaudioprocess = null; vadProcessor.disconnect(); } } catch (_) {}
+    try { if (audioCtx) audioCtx.close(); } catch (_) {}
+    micStream = null;
+    audioCtx = null;
+    analyser = null;
+    vadProcessor = null;
+    vadActive = false;
+    vadSpeaking = false;
+    vadChunks = [];
+    micPausedForSpeech = true;
+  }
+  function resumeMicAfterSpeech() {
+    if (!micPausedForSpeech) return;
+    micPausedForSpeech = false;
+    if (!alwaysListening) return;
+    setTimeout(async () => {
+      if (isSpeaking || micStream) return;
+      const ok = await initMicVisualizer();
+      if (ok && useWhisperFallback) startVadCapture();
+    }, 350);
+  }
+
   function finishSpeaking() {
+    resumeMicAfterSpeech();
     if (speakWatchdog) {
       clearTimeout(speakWatchdog);
       speakWatchdog = null;
@@ -967,6 +997,8 @@
     }
 
     stopCurrentSpeech();
+
+    pauseMicForSpeech();
 
     // Pause native recognition while speaking to prevent echo
     if (recognition && !useWhisperFallback) {
@@ -1015,7 +1047,7 @@
       }
       if ('speechSynthesis' in window) {
         try {
-          window.speechSynthesis.cancel();
+          if (window.speechSynthesis.speaking || window.speechSynthesis.pending) window.speechSynthesis.cancel();
           window.speechSynthesis.resume();
           const cleanSpeak = String(text || '')
             .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
