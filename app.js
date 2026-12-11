@@ -1,0 +1,1709 @@
+(() => {
+  const SESSION_ID = 'claudinho-' + Math.random().toString(36).slice(2, 8);
+  const IS_STATIC_HOST = !['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const staticHistory = [];
+  let cachedStaticGroqModel = null;
+
+  // Register PWA Service Worker
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  // Screen Wake Lock (keeps J7 Prime / phone screen awake while Claudinho is active)
+  let wakeLock = null;
+  async function requestWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+    } catch (_) {}
+  }
+
+  // Fullscreen Pure-Black Eyes Mode (Ideal for Galaxy J7 Prime / Mobile PWA)
+  const btnFullscreenEyes = document.getElementById('btnFullscreenEyes');
+  const btnExitFullscreen = document.getElementById('btnExitFullscreen');
+
+  function setEyesFullscreen(enable) {
+    document.body.classList.toggle('eyes-fullscreen', enable);
+    if (btnExitFullscreen) btnExitFullscreen.classList.toggle('hidden', !enable);
+    if (enable) {
+      requestWakeLock();
+      if (document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  if (btnFullscreenEyes) btnFullscreenEyes.addEventListener('click', () => setEyesFullscreen(true));
+  if (btnExitFullscreen) btnExitFullscreen.addEventListener('click', () => setEyesFullscreen(false));
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && document.body.classList.contains('eyes-fullscreen')) {
+      document.body.classList.remove('eyes-fullscreen');
+      if (btnExitFullscreen) btnExitFullscreen.classList.add('hidden');
+    }
+  });
+
+  // DOM Elements
+  const amoledScreen = document.getElementById('amoledScreen');
+  const rgbHalo = document.getElementById('rgbHalo');
+  const headerLedDot = document.getElementById('headerLedDot');
+  const amoledClock = document.getElementById('amoledClock');
+  const sleepClock = document.getElementById('sleepClock');
+  const sleepOverlay = document.getElementById('sleepOverlay');
+  const wifiChip = document.getElementById('wifiChip');
+  const batChip = document.getElementById('batChip');
+  const statePill = document.getElementById('statePill');
+  const heardLine = document.getElementById('heardLine');
+  const replyLine = document.getElementById('replyLine');
+  const timerPill = document.getElementById('timerPill');
+  const timerLabel = document.getElementById('timerLabel');
+  const timerCountdown = document.getElementById('timerCountdown');
+  const orbCanvas = document.getElementById('orbCanvas');
+  const ctx = orbCanvas.getContext('2d');
+
+  const btnStartAlwaysOn = document.getElementById('btnStartAlwaysOn');
+  const btnStartLabel = document.getElementById('btnStartLabel');
+  const btnResetMem = document.getElementById('btnResetMem');
+  const btnHwPwr = document.getElementById('btnHwPwr');
+  const btnHwBoot = document.getElementById('btnHwBoot');
+  const orbTapZone = document.getElementById('orbTapZone');
+
+  const touchMic = document.getElementById('touchMic');
+  const touchMode = document.getElementById('touchMode');
+  const touchTts = document.getElementById('touchTts');
+  const listenBadge = document.getElementById('listenBadge');
+  const micNote = document.getElementById('micNote');
+  const vuFill = document.getElementById('vuFill');
+
+  const textChatForm = document.getElementById('textChatForm');
+  const textInput = document.getElementById('textInput');
+  const serialOutput = document.getElementById('serialOutput');
+  const btnClearSerial = document.getElementById('btnClearSerial');
+
+  const brightnessSlider = document.getElementById('brightnessSlider');
+  const brightnessVal = document.getElementById('brightnessVal');
+  const ledColorPicker = document.getElementById('ledColorPicker');
+  const ledHexVal = document.getElementById('ledHexVal');
+  const psramVal = document.getElementById('psramVal');
+  const heapVal = document.getElementById('heapVal');
+  const uptimeLabel = document.getElementById('uptimeLabel');
+
+  const aiProvider = document.getElementById('aiProvider');
+  const aiApiKey = document.getElementById('aiApiKey');
+  const voiceSelect = document.getElementById('voiceSelect');
+  const aiKeyHelp = document.getElementById('aiKeyHelp');
+  const providerStatus = document.getElementById('providerStatus');
+
+  // Kaggle Notebook DOM & Persistence
+  const kaggleUser = document.getElementById('kaggleUser');
+  const kaggleKey = document.getElementById('kaggleKey');
+  const kaggleSlug = document.getElementById('kaggleSlug');
+  const kaggleStatus = document.getElementById('kaggleStatus');
+  const kaggleJsonFile = document.getElementById('kaggleJsonFile');
+  const btnKaggleStatus = document.getElementById('btnKaggleStatus');
+  const btnKagglePull = document.getElementById('btnKagglePull');
+  const btnKaggleOutput = document.getElementById('btnKaggleOutput');
+  const btnKaggleRun = document.getElementById('btnKaggleRun');
+
+  // Authorized Password Spelling DOM
+  const chkAllowPassword = document.getElementById('chkAllowPassword');
+  const btnPasswordMode = document.getElementById('btnPasswordMode');
+  const pwMaskDisplay = document.getElementById('pwMaskDisplay');
+  let passwordMode = false;
+  let passwordTypedCount = 0;
+
+  if (chkAllowPassword) {
+    chkAllowPassword.checked = localStorage.getItem('claudinho_allow_pw') === '1';
+    chkAllowPassword.addEventListener('change', () => {
+      localStorage.setItem('claudinho_allow_pw', chkAllowPassword.checked ? '1' : '0');
+      if (!chkAllowPassword.checked && passwordMode) setPasswordMode(false);
+      logSerial('SECURITY', chkAllowPassword.checked ? 'Digitação de senhas AUTORIZADA pelo usuário.' : 'Digitação de senhas desativada.', 'warn');
+    });
+  }
+
+  function updatePasswordUI() {
+    if (btnPasswordMode) {
+      btnPasswordMode.textContent = passwordMode ? 'Modo Digitar Senha: ATIVO (Parar)' : 'Modo Digitar Senha: OFF';
+      btnPasswordMode.classList.toggle('pw-active', passwordMode);
+    }
+    if (pwMaskDisplay) {
+      pwMaskDisplay.textContent = passwordMode
+        ? `${'•'.repeat(Math.min(20, passwordTypedCount))} (${passwordTypedCount})`
+        : '';
+    }
+    if (passwordMode) {
+      statePill.textContent = 'MODO SENHA (SOLETRAR)';
+    }
+  }
+
+  function setPasswordMode(active, announce = true) {
+    if (active && (!chkAllowPassword || !chkAllowPassword.checked)) {
+      heardLine.textContent = 'Marque "Autorizar digitar senhas" primeiro!';
+      replyLine.textContent = 'Para sua segurança, marque a caixa de autorização no painel antes de soletrar senhas.';
+      if (announce) speakText('Para sua segurança, marque a caixa de autorização de senhas no painel primeiro.');
+      return false;
+    }
+    passwordMode = active;
+    if (active) {
+      passwordTypedCount = 0;
+      inConversation = true;
+      if (screenSleeping) setScreenSleep(false);
+      logSerial('SECURITY', 'Modo Soletrar Senha ATIVADO (caracteres mascarados, nunca enviados à IA).', 'warn');
+      heardLine.textContent = 'Soletrando senha (mascarado)...';
+      replyLine.textContent = 'Clique no campo da senha e soletre letra por letra. Diga "confirmar senha" ou "parar senha" ao terminar.';
+      if (announce) speakText('Modo senha ativado. Clique no campo e soletre letra por letra.');
+    } else {
+      logSerial('SECURITY', `Modo Soletrar Senha encerrado (${passwordTypedCount} caracteres digitados).`, 'sys');
+      setUIState(alwaysListening ? 'listening' : 'idle');
+    }
+    updatePasswordUI();
+    return true;
+  }
+
+  if (btnPasswordMode) {
+    btnPasswordMode.addEventListener('click', () => setPasswordMode(!passwordMode));
+  }
+
+  const PT_SPELL_MAP = {
+    a: 'a', á: 'a',
+    b: 'b', bê: 'b', be: 'b',
+    c: 'c', cê: 'c', ce: 'c',
+    d: 'd', dê: 'd', de: 'd',
+    e: 'e', é: 'e', ê: 'e',
+    f: 'f', efe: 'f', éfe: 'f',
+    g: 'g', gê: 'g', ge: 'g',
+    h: 'h', agá: 'h', aga: 'h',
+    i: 'i', í: 'i',
+    j: 'j', jota: 'j',
+    k: 'k', ká: 'k', ka: 'k', cá: 'k', ca: 'k',
+    l: 'l', ele: 'l', éle: 'l',
+    m: 'm', eme: 'm', ême: 'm',
+    n: 'n', ene: 'n', êne: 'n',
+    o: 'o', ó: 'o', ô: 'o',
+    p: 'p', pê: 'p', pe: 'p',
+    q: 'q', quê: 'q', que: 'q',
+    r: 'r', erre: 'r', érre: 'r',
+    s: 's', esse: 's', ésse: 's',
+    t: 't', tê: 't', te: 't',
+    u: 'u', ú: 'u',
+    v: 'v', vê: 'v', ve: 'v',
+    w: 'w', dáblio: 'w', dablio: 'w', double: 'w',
+    x: 'x', xis: 'x', xiz: 'x',
+    y: 'y', ípsilon: 'y', ipsilon: 'y', ypsilon: 'y',
+    z: 'z', zê: 'z', ze: 'z',
+    zero: '0', um: '1', uma: '1', dois: '2', duas: '2', três: '3', tres: '3',
+    quatro: '4', cinco: '5', seis: '6', meia: '6', sete: '7', oito: '8', nove: '9',
+    arroba: '@', ponto: '.', traço: '-', traco: '-', hífen: '-', hifen: '-', menos: '-',
+    underline: '_', sublinhado: '_', exclamação: '!', exclamacao: '!',
+    interrogação: '?', interrogacao: '?', hashtag: '#', cerquilha: '#',
+    cifrão: '$', cifrao: '$', porcento: '%', asterisco: '*', mais: '+', igual: '=',
+    barra: '/', espaço: ' ', espaco: ' ',
+  };
+
+  async function typeOneKey({ text = '', special = '' }) {
+    const res = await fetch('/api/type-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        authorized: Boolean(chkAllowPassword && chkAllowPassword.checked),
+        text,
+        special,
+      }),
+    });
+    return res.ok;
+  }
+
+  async function handlePasswordSpelling(rawSpoken) {
+    const lower = rawSpoken.toLowerCase().trim();
+
+    if (/\b(parar\s+senha|cancelar\s+senha|sair\s+do\s+modo\s+senha|fechar\s+senha)\b/i.test(lower)) {
+      setPasswordMode(false, false);
+      replyLine.textContent = 'Modo senha encerrado.';
+      speakText('Modo senha encerrado.');
+      return;
+    }
+
+    if (/\b(confirmar\s+senha|enviar\s+senha|dar\s+enter|apertar\s+enter|enter|pronto)\b/i.test(lower)) {
+      await typeOneKey({ special: 'ENTER' });
+      playChime(880, 0.12);
+      setPasswordMode(false, false);
+      replyLine.textContent = 'Senha confirmada com Enter!';
+      speakText('Senha confirmada.');
+      return;
+    }
+
+    if (/\b(apagar|apaga|backspace|voltar|corrige)\b/i.test(lower)) {
+      const ok = await typeOneKey({ special: 'BACKSPACE' });
+      if (ok && passwordTypedCount > 0) passwordTypedCount--;
+      playChime(390, 0.08);
+      updatePasswordUI();
+      logSerial('SECURITY', '1 caractere apagado (BACKSPACE).', 'sys');
+      return;
+    }
+
+    // Parse spoken tokens into characters letter-by-letter
+    const cleaned = lower
+      .replace(/jogo\s+da\s+velha/g, 'hashtag')
+      .replace(/ponto\s+de\s+exclama[cç][aã]o/g, 'exclamação')
+      .replace(/ponto\s+de\s+interroga[cç][aã]o/g, 'interrogação')
+      .replace(/letra\s+/g, '')
+      .replace(/n[uú]mero\s+/g, '')
+      .replace(/[,;]/g, ' ');
+
+    const tokens = cleaned.split(/\s+/).filter(Boolean);
+    const charsToType = [];
+    let nextUpper = false;
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (/^mai[uú]scul[ao]$/.test(tok)) {
+        if (charsToType.length > 0 && i === tokens.length - 1) {
+          // e.g. "a maiúsculo"
+          charsToType[charsToType.length - 1] = charsToType[charsToType.length - 1].toUpperCase();
+        } else {
+          nextUpper = true;
+        }
+        continue;
+      }
+      if (/^min[uú]scul[ao]$/.test(tok)) {
+        nextUpper = false;
+        continue;
+      }
+      if (PT_SPELL_MAP[tok]) {
+        const ch = nextUpper ? PT_SPELL_MAP[tok].toUpperCase() : PT_SPELL_MAP[tok];
+        charsToType.push(ch);
+        nextUpper = false;
+      } else if (/^[a-z0-9]$/.test(tok)) {
+        const ch = nextUpper ? tok.toUpperCase() : tok;
+        charsToType.push(ch);
+        nextUpper = false;
+      } else if (/^\d+$/.test(tok)) {
+        for (const d of tok) charsToType.push(d);
+        nextUpper = false;
+      }
+    }
+
+    if (charsToType.length === 0) {
+      logSerial('SECURITY', 'Nenhuma letra reconhecida na soletração (tente soletrar mais devagar).', 'warn');
+      return;
+    }
+
+    for (const ch of charsToType) {
+      const ok = await typeOneKey({ text: ch });
+      if (ok) {
+        passwordTypedCount++;
+        playChime(680, 0.05);
+      }
+    }
+    updatePasswordUI();
+    heardLine.textContent = `Digitado: ${'•'.repeat(Math.min(20, passwordTypedCount))}`;
+    logSerial('SECURITY', `${charsToType.length} caractere(s) digitado(s) no teclado (mascarado).`, 'info');
+  }
+
+  if (kaggleUser) kaggleUser.value = localStorage.getItem('claudinho_kaggle_user') || '';
+  if (kaggleKey) kaggleKey.value = localStorage.getItem('claudinho_kaggle_key') || '';
+  if (kaggleSlug) kaggleSlug.value = localStorage.getItem('claudinho_kaggle_slug') || '';
+
+  function syncKaggleUI() {
+    if (!kaggleStatus) return;
+    const hasCreds = Boolean(kaggleUser?.value.trim() && kaggleKey?.value.trim());
+    const hasSlug = Boolean(kaggleSlug?.value.trim());
+    if (hasCreds && hasSlug) {
+      kaggleStatus.textContent = 'Conectado (Pronto)';
+      kaggleStatus.style.color = '#4ade80';
+    } else if (hasCreds) {
+      kaggleStatus.textContent = 'Chave OK (Cole o link)';
+      kaggleStatus.style.color = '#fbbf24';
+    } else {
+      kaggleStatus.textContent = 'Desconectado';
+      kaggleStatus.style.color = '';
+    }
+  }
+  syncKaggleUI();
+
+  [
+    [kaggleUser, 'claudinho_kaggle_user'],
+    [kaggleKey, 'claudinho_kaggle_key'],
+    [kaggleSlug, 'claudinho_kaggle_slug'],
+  ].forEach(([el, storageKey]) => {
+    if (!el) return;
+    el.addEventListener('input', () => {
+      localStorage.setItem(storageKey, el.value.trim());
+      syncKaggleUI();
+    });
+  });
+
+  if (kaggleJsonFile) {
+    kaggleJsonFile.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const txt = await file.text();
+        const json = JSON.parse(txt);
+        if (json.username && json.key) {
+          kaggleUser.value = json.username;
+          kaggleKey.value = json.key;
+          localStorage.setItem('claudinho_kaggle_user', json.username);
+          localStorage.setItem('claudinho_kaggle_key', json.key);
+          syncKaggleUI();
+          logSerial('KAGGLE', `kaggle.json importado para @${json.username}!`, 'info');
+        } else {
+          logSerial('KAGGLE', 'Arquivo JSON inválido (esperado username e key).', 'err');
+        }
+      } catch (err) {
+        logSerial('KAGGLE', `Erro ao ler kaggle.json: ${err.message}`, 'err');
+      }
+      e.target.value = '';
+    });
+  }
+
+  // Restore saved voice
+  const savedVoice = localStorage.getItem('claudinho_voice');
+  if (savedVoice && voiceSelect) voiceSelect.value = savedVoice;
+  if (voiceSelect) {
+    voiceSelect.addEventListener('change', () => {
+      localStorage.setItem('claudinho_voice', voiceSelect.value);
+      logSerial('ES8311', `Voz neural alterada para ${voiceSelect.value}`, 'sys');
+    });
+  }
+
+  // Restore saved provider & free API key from localStorage
+  const savedProvider = localStorage.getItem('muse_ai_provider');
+  if (savedProvider) aiProvider.value = savedProvider;
+  const savedKey = localStorage.getItem(`muse_api_key_${aiProvider.value}`) || '';
+  aiApiKey.value = savedKey;
+
+  function syncProviderUI() {
+    const needsKey = aiProvider.value !== 'pollinations';
+    aiApiKey.classList.toggle('hidden', !needsKey);
+    if (aiKeyHelp) aiKeyHelp.classList.toggle('hidden', aiProvider.value !== 'groq');
+    aiApiKey.value = localStorage.getItem(`muse_api_key_${aiProvider.value}`) || '';
+    if (!needsKey) {
+      providerStatus.textContent = 'Pollinations AI (Sem Chave)';
+    } else if (aiApiKey.value.trim()) {
+      providerStatus.textContent = `${aiProvider.value.toUpperCase()} Free (Chave OK)`;
+    } else {
+      providerStatus.textContent = `${aiProvider.value.toUpperCase()} Free (Cole a chave)`;
+    }
+  }
+  syncProviderUI();
+
+  // App State
+  let uiState = 'idle'; // idle | listening | thinking | speaking
+  let alwaysListening = false;
+  let listenMode = 'wake'; // 'wake' (acorda com "Claudinho", conversa até "vai dormir") | 'continuous'
+  let inConversation = false; // true after hearing "Claudinho", false after "vai dormir"
+  let ttsEnabled = true;
+  let screenSleeping = false;
+  let ledColor = '#38bdf8';
+  let isProcessingAI = false;
+  let isSpeaking = false;
+  let currentAudio = null;
+  let activeTimerInterval = null;
+
+  // Audio & Dual-Engine Speech Recognition (Native Web Speech + Auto Offline Whisper VAD Fallback)
+  let recognition = null;
+  let audioCtx = null;
+  let analyser = null;
+  let micStream = null;
+  let micLevel = 0;
+  let useWhisperFallback = false;
+  let whisperPipeline = null;
+  let whisperLoading = false;
+  let vadActive = false;
+  let vadSpeaking = false;
+  let vadSilenceMs = 0;
+  let vadChunks = [];
+  let vadProcessor = null;
+  let vadSampleRate = 16000;
+  let interimDebounceTimer = null;
+  let lastInterimText = '';
+  let speakWatchdog = null;
+
+  // =========================================================================
+  // UART0 Serial Logger (Authentic ESP-IDF format)
+  // =========================================================================
+  function logSerial(tag, msg, level = 'info') {
+    const t = Math.floor(performance.now());
+    const prefix = level === 'err' ? 'E' : level === 'warn' ? 'W' : 'I';
+    const line = document.createElement('div');
+    line.className = `log-${level}`;
+    line.textContent = `${prefix} (${t}) ${tag}: ${msg}`;
+    serialOutput.appendChild(line);
+    serialOutput.scrollTop = serialOutput.scrollHeight;
+  }
+
+  function bootSequence() {
+    const steps = [
+      [0, 'BOOT', 'ESP-ROM:esp32s3-20210327 | Build: Claudinho-v1.0', 'sys'],
+      [120, 'MEM', 'Octal PSRAM 8MB detected (ESP32-S3R8 @ 240MHz)', 'info'],
+      [260, 'AMOLED', 'CO5300 1.75" 466x466 QSPI initialized | CST9217 Touch OK', 'info'],
+      [420, 'AUDIO', 'ES7210 Dual-Mic ADC + AEC ready | ES8311 DAC ready', 'info'],
+      [580, 'ESP-SR', 'WakeNet9 loaded -> Palavra-chave: "CLAUDINHO"', 'sys'],
+      [740, 'WIFI', 'Connected to LocalHost Bridge (RSSI -46 dBm)', 'info'],
+      [900, 'CLAUDINHO', 'Bot IA Gratuito pronto! Clique em "Ativar Escuta Contínua" ou fale.', 'ai'],
+    ];
+    steps.forEach(([delay, tag, msg, lvl]) => {
+      setTimeout(() => logSerial(tag, msg, lvl), delay);
+    });
+  }
+
+  // =========================================================================
+  // Hardware Visual Controls (LED, Brightness, Sleep, Timers)
+  // =========================================================================
+  function setLedColor(hex) {
+    ledColor = hex;
+    ledColorPicker.value = hex;
+    ledHexVal.textContent = hex;
+    headerLedDot.style.background = hex;
+    headerLedDot.style.boxShadow = `0 0 12px ${hex}`;
+    rgbHalo.style.boxShadow = `0 0 46px ${hex}66, 0 0 14px ${hex}99`;
+  }
+
+  function setBrightness(val) {
+    const clamped = Math.max(15, Math.min(100, Number(val)));
+    brightnessSlider.value = clamped;
+    brightnessVal.textContent = `${clamped}%`;
+    amoledScreen.style.filter = `brightness(${0.35 + (clamped / 100) * 0.65})`;
+  }
+
+  function setScreenSleep(sleep) {
+    screenSleeping = sleep;
+    logSerial('PMIC', sleep ? 'AMOLED entrou em modo sono (olhinhos fechados)' : 'AMOLED acordou (olhinhos abertos)', 'sys');
+  }
+
+  function startBoardTimer(seconds, label = 'Timer') {
+    if (activeTimerInterval) clearInterval(activeTimerInterval);
+    let remaining = Math.max(1, Math.round(seconds));
+    timerLabel.textContent = label;
+    timerPill.classList.remove('hidden');
+
+    const render = () => {
+      const m = String(Math.floor(remaining / 60)).padStart(2, '0');
+      const s = String(remaining % 60).padStart(2, '0');
+      timerCountdown.textContent = `${m}:${s}`;
+    };
+    render();
+    logSerial('RTC', `Timer iniciado: "${label}" (${remaining}s)`, 'warn');
+
+    activeTimerInterval = setInterval(() => {
+      remaining--;
+      render();
+      if (remaining <= 0) {
+        clearInterval(activeTimerInterval);
+        activeTimerInterval = null;
+        timerPill.classList.add('hidden');
+        playChime(880, 0.18);
+        setTimeout(() => playChime(1174, 0.25), 210);
+        logSerial('RTC', `ALARME DISPARADO: ${label}`, 'warn');
+        replyLine.textContent = `Alarme: ${label} finalizado!`;
+        if (ttsEnabled) speakText(`Atenção! O timer ${label} terminou.`);
+      }
+    }, 1000);
+  }
+
+  function playChime(freq = 660, duration = 0.12) {
+    try {
+      const c = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.08, c.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start();
+      osc.stop(c.currentTime + duration);
+    } catch (_) {}
+  }
+
+  function setUIState(next) {
+    uiState = next;
+    const labels = {
+      idle: 'EM ESPERA',
+      listening:
+        listenMode === 'wake'
+          ? (inConversation ? 'CONVERSANDO' : 'AGUARDANDO "CLAUDINHO"')
+          : 'OUVINDO TUDO',
+      thinking: 'PENSANDO...',
+      speaking: 'FALANDO',
+    };
+    statePill.textContent = labels[next] || next.toUpperCase();
+  }
+
+  // =========================================================================
+  // Cute 2-Eye Expressive AMOLED Face Renderer (60fps)
+  // Only 2 glowing eyes with blinking, glances, pointer follow & expressions!
+  // =========================================================================
+  let phase = 0;
+  let moodOverride = null; // null | 'happy' | 'love' | 'surprised' | 'sleepy' | 'confused'
+  let moodTimeout = null;
+
+  function setMood(mood, durationMs = 7000) {
+    if (moodTimeout) clearTimeout(moodTimeout);
+    if (!mood || mood === 'normal') {
+      moodOverride = null;
+      return;
+    }
+    moodOverride = mood;
+    logSerial('FACE', `Expressão dos olhinhos: ${mood.toUpperCase()}`, 'sys');
+    if (durationMs > 0) {
+      moodTimeout = setTimeout(() => {
+        moodOverride = null;
+      }, durationMs);
+    }
+  }
+
+  // Smooth animated eye parameters (scaled for full 384x384 AMOLED face)
+  const eyeState = {
+    lookX: 0,
+    lookY: 0,
+    targetLookX: 0,
+    targetLookY: 0,
+    leftH: 92,
+    rightH: 92,
+    leftW: 68,
+    rightW: 68,
+    blink: 0, // 0 = open, 1 = closed
+    happyCurve: 0, // 0 = normal pill, 1 = cute ^ ^ happy arch
+    sleepyLid: 0, // 0..0.65 top eyelid droop
+    tiltLeft: 0,
+    tiltRight: 0,
+    bounceY: 0,
+  };
+
+  // Automatic blinking scheduler (with occasional cute double-blink!)
+  let nextBlinkAt = performance.now() + 2200;
+  let blinkPhase = 0; // 0 = idle, >0 = closing/opening
+  let doubleBlinkQueued = false;
+
+  // Automatic subtle random glance when idle
+  let nextGlanceAt = performance.now() + 3000;
+  let pointerHovering = false;
+
+  amoledScreen.addEventListener('mousemove', (e) => {
+    const rect = amoledScreen.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+    pointerHovering = true;
+    eyeState.targetLookX = Math.max(-1, Math.min(1, nx)) * 22;
+    eyeState.targetLookY = Math.max(-1, Math.min(1, ny)) * 16;
+  });
+
+  amoledScreen.addEventListener('mouseleave', () => {
+    pointerHovering = false;
+    eyeState.targetLookX = 0;
+    eyeState.targetLookY = 0;
+  });
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function drawRoundedEye(cx, cy, w, h, radius, color, sleepyLid, tiltRad, happyAmt, isHeart, isSleepingEyes) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(tiltRad);
+
+    ctx.shadowColor = color;
+    ctx.shadowBlur = isSleepingEyes ? 14 : 20;
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+
+    // Cute sleeping closed eyelids (gentle downward curved "u  u" breathing softly)
+    if (isSleepingEyes) {
+      const sw = w * 0.54;
+      const sh = 18;
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-sw, -sh * 0.25);
+      ctx.quadraticCurveTo(0, sh * 1.15, sw, -sh * 0.25);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // Cute heart eye mode for "love"
+    if (isHeart) {
+      const s = Math.min(w, h) * 0.52;
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.65);
+      ctx.bezierCurveTo(-s * 1.35, -s * 0.15, -s * 0.95, -s * 1.25, 0, -s * 0.45);
+      ctx.bezierCurveTo(s * 0.95, -s * 1.25, s * 1.35, -s * 0.15, 0, s * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // Cute ^ ^ happy arch mode
+    if (happyAmt > 0.55) {
+      const aw = w * 0.56;
+      const ah = Math.max(18, h * 0.36);
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-aw, ah * 0.45);
+      ctx.quadraticCurveTo(0, -ah * 1.25, aw, ah * 0.45);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // Rounded pill eye
+    const eh = Math.max(6, h);
+    const ew = Math.max(16, w);
+    const r = Math.min(radius, ew / 2, eh / 2);
+
+    ctx.beginPath();
+    ctx.roundRect(-ew / 2, -eh / 2, ew, eh, r);
+    ctx.fill();
+
+    // Subtle soft highlight dot when eye is open enough
+    if (eh > 30 && sleepyLid < 0.35) {
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.beginPath();
+      ctx.arc(-ew * 0.17, -eh * 0.22, Math.min(8.5, ew * 0.13), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Sleepy / relaxed upper eyelid mask (pure AMOLED black)
+    if (sleepyLid > 0.02) {
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#000000';
+      const lidH = eh * sleepyLid;
+      ctx.fillRect(-ew / 2 - 6, -eh / 2 - 6, ew + 12, lidH + 6);
+    }
+
+    ctx.restore();
+  }
+
+  function drawFace() {
+    requestAnimationFrame(drawFace);
+    const now = performance.now();
+    phase += uiState === 'thinking' ? 0.08 : uiState === 'speaking' ? 0.09 : 0.035;
+
+    // Sample live microphone level if active
+    if (analyser && alwaysListening && !isSpeaking) {
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteFrequencyData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i];
+      const avg = sum / data.length / 255;
+      micLevel = micLevel * 0.7 + avg * 0.3;
+      vuFill.style.width = `${Math.min(100, Math.round(micLevel * 220))}%`;
+    } else if (uiState === 'speaking') {
+      micLevel = 0.22 + Math.abs(Math.sin(phase * 2.4)) * 0.28;
+      vuFill.style.width = `${Math.round(micLevel * 140)}%`;
+    } else {
+      micLevel *= 0.85;
+      vuFill.style.width = `${Math.round(micLevel * 100)}%`;
+    }
+
+    // Determine active expression
+    const expr = moodOverride || uiState;
+
+    // Blinking logic (skip blinking during happy/love arches)
+    if (expr !== 'happy' && expr !== 'love') {
+      if (blinkPhase === 0 && now >= nextBlinkAt) {
+        blinkPhase = 1;
+        doubleBlinkQueued = Math.random() < 0.22;
+      }
+      if (blinkPhase > 0) {
+        blinkPhase += 0.22;
+        if (blinkPhase < 2) {
+          eyeState.blink = Math.min(1, blinkPhase - 1);
+        } else if (blinkPhase < 3) {
+          eyeState.blink = Math.max(0, 3 - blinkPhase);
+        } else {
+          eyeState.blink = 0;
+          blinkPhase = 0;
+          if (doubleBlinkQueued) {
+            doubleBlinkQueued = false;
+            nextBlinkAt = now + 150;
+          } else {
+            nextBlinkAt = now + 2400 + Math.random() * 3200;
+          }
+        }
+      }
+    } else {
+      eyeState.blink = lerp(eyeState.blink, 0, 0.25);
+    }
+
+    // Idle random glance if user isn't moving cursor on the screen
+    if (!pointerHovering) {
+      if (expr === 'thinking') {
+        eyeState.targetLookX = Math.sin(phase * 0.9) * 14;
+        eyeState.targetLookY = -10;
+      } else if (now >= nextGlanceAt) {
+        if (Math.random() < 0.45) {
+          eyeState.targetLookX = 0;
+          eyeState.targetLookY = 0;
+        } else {
+          eyeState.targetLookX = (Math.random() - 0.5) * 20;
+          eyeState.targetLookY = (Math.random() - 0.5) * 10;
+        }
+        nextGlanceAt = now + 2000 + Math.random() * 2800;
+      }
+    }
+
+    // Determine if Claudinho should display the cute sleeping animation
+    const isAsleep =
+      screenSleeping ||
+      (alwaysListening && listenMode === 'wake' && !inConversation && !isSpeaking && !isProcessingAI && !moodOverride);
+
+    // Target parameters per expression (full circular AMOLED 384x384)
+    let tLW = 68, tRW = 68, tLH = 92, tRH = 92;
+    let tHappy = 0, tSleepy = 0, tTiltL = 0, tTiltR = 0, tBounce = Math.sin(phase * 0.8) * 3.5;
+    let eyeColor = ledColor;
+    let isHeart = false;
+
+    if (isAsleep) {
+      const breath = Math.sin(phase * 0.55);
+      tLW = 76 + breath * 4;
+      tRW = 76 + breath * 4;
+      tLH = 16;
+      tRH = 16;
+      tBounce = breath * 6;
+      eyeColor = '#6366f1';
+      eyeState.targetLookX = 0;
+      eyeState.targetLookY = 4;
+    } else if (expr === 'listening') {
+      tLW = 72 + micLevel * 18;
+      tRW = 72 + micLevel * 18;
+      tLH = 100 + micLevel * 28;
+      tRH = 100 + micLevel * 28;
+      eyeColor = '#38f8a8';
+      tBounce = -micLevel * 12;
+    } else if (expr === 'thinking') {
+      tLW = 66; tRW = 66;
+      tLH = 68; tRH = 74;
+      tSleepy = 0.22;
+      eyeColor = '#c084fc';
+    } else if (expr === 'speaking') {
+      const pulse = Math.abs(Math.sin(phase * 1.9));
+      tLW = 72; tRW = 72;
+      tLH = 84 + pulse * 22;
+      tRH = 84 + pulse * 22;
+      tBounce = -pulse * 9;
+      eyeColor = '#38bdf8';
+    } else if (expr === 'happy') {
+      tLW = 82; tRW = 82;
+      tLH = 82; tRH = 82;
+      tHappy = 1;
+      tBounce = -Math.abs(Math.sin(phase * 2.0)) * 10;
+      eyeColor = '#38f8a8';
+    } else if (expr === 'love') {
+      tLW = 86; tRW = 86;
+      tLH = 86; tRH = 86;
+      isHeart = true;
+      tBounce = -Math.abs(Math.sin(phase * 2.2)) * 11;
+      eyeColor = '#fb7185';
+    } else if (expr === 'surprised') {
+      tLW = 84; tRW = 84;
+      tLH = 114; tRH = 114;
+      tBounce = -8;
+      eyeColor = '#fbbf24';
+    } else if (expr === 'sleepy') {
+      tLW = 74; tRW = 74;
+      tLH = 56; tRH = 56;
+      tSleepy = 0.48;
+      tBounce = Math.sin(phase * 0.45) * 4;
+      eyeColor = '#818cf8';
+    } else if (expr === 'confused') {
+      tLW = 62; tRW = 78;
+      tLH = 60; tRH = 98;
+      tTiltL = -0.14;
+      tTiltR = 0.08;
+      eyeColor = '#fb923c';
+    }
+
+    // Smooth interpolation
+    eyeState.lookX = lerp(eyeState.lookX, eyeState.targetLookX, 0.12);
+    eyeState.lookY = lerp(eyeState.lookY, eyeState.targetLookY, 0.12);
+    eyeState.leftW = lerp(eyeState.leftW, tLW, 0.18);
+    eyeState.rightW = lerp(eyeState.rightW, tRW, 0.18);
+    eyeState.leftH = lerp(eyeState.leftH, tLH, 0.18);
+    eyeState.rightH = lerp(eyeState.rightH, tRH, 0.18);
+    eyeState.happyCurve = lerp(eyeState.happyCurve, tHappy, 0.22);
+    eyeState.sleepyLid = lerp(eyeState.sleepyLid, tSleepy, 0.18);
+    eyeState.tiltLeft = lerp(eyeState.tiltLeft, tTiltL, 0.18);
+    eyeState.tiltRight = lerp(eyeState.tiltRight, tTiltR, 0.18);
+    eyeState.bounceY = lerp(eyeState.bounceY, tBounce, 0.18);
+
+    const w = orbCanvas.width;
+    const h = orbCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const centerY = h / 2 + eyeState.bounceY + eyeState.lookY;
+    const eyeSpacing = 74;
+    const leftX = w / 2 - eyeSpacing + eyeState.lookX;
+    const rightX = w / 2 + eyeSpacing + eyeState.lookX;
+
+    const blinkScale = isAsleep ? 1 : (1 - eyeState.blink * 0.9);
+    const curLH = eyeState.leftH * blinkScale;
+    const curRH = eyeState.rightH * blinkScale;
+
+    drawRoundedEye(leftX, centerY, eyeState.leftW, curLH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltLeft, eyeState.happyCurve, isHeart, isAsleep);
+    drawRoundedEye(rightX, centerY, eyeState.rightW, curRH, 34, eyeColor, eyeState.sleepyLid, eyeState.tiltRight, eyeState.happyCurve, isHeart, isAsleep);
+  }
+  drawFace();
+
+  // =========================================================================
+  // Text-to-Speech (Neural PT-BR via /api/tts — Natural Human Voice!)
+  // =========================================================================
+  function stopCurrentSpeech() {
+    if (currentAudio) {
+      try {
+        currentAudio.pause();
+        currentAudio.src = '';
+      } catch (_) {}
+      currentAudio = null;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  function finishSpeaking() {
+    if (speakWatchdog) {
+      clearTimeout(speakWatchdog);
+      speakWatchdog = null;
+    }
+    isSpeaking = false;
+    setUIState(alwaysListening ? 'listening' : 'idle');
+    if (alwaysListening && !useWhisperFallback && recognition) {
+      setTimeout(() => {
+        if (alwaysListening && !isSpeaking && !isProcessingAI) {
+          try { recognition.start(); } catch (_) {}
+        }
+      }, 220);
+    }
+  }
+
+  async function speakText(text) {
+    if (!ttsEnabled) {
+      finishSpeaking();
+      return;
+    }
+
+    stopCurrentSpeech();
+
+    // Pause native recognition while speaking to prevent echo
+    if (recognition && !useWhisperFallback) {
+      try { recognition.abort(); } catch (_) {}
+    }
+
+    isSpeaking = true;
+    setUIState('speaking');
+    const selectedVoice = voiceSelect ? voiceSelect.value : 'pt-BR-AntonioNeural';
+
+    if (speakWatchdog) clearTimeout(speakWatchdog);
+    const estMs = Math.max(8000, Math.min(25000, text.length * 130));
+    speakWatchdog = setTimeout(() => {
+      if (isSpeaking) finishSpeaking();
+    }, estMs);
+
+    try {
+      if (IS_STATIC_HOST) throw new Error('static-pwa');
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, voice: selectedVoice }),
+      });
+      if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      currentAudio = audio;
+
+      logSerial('ES8311', `Voz Neural (${selectedVoice}) reproduzindo no falante 2W`, 'sys');
+
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        currentAudio = null;
+        finishSpeaking();
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        currentAudio = null;
+        finishSpeaking();
+      };
+      await audio.play();
+    } catch (err) {
+      logSerial('ES8311', `Fallback TTS local (${err.message})`, 'warn');
+      if ('speechSynthesis' in window) {
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'pt-BR';
+        utter.onend = () => finishSpeaking();
+        utter.onerror = () => finishSpeaking();
+        window.speechSynthesis.speak(utter);
+      } else {
+        finishSpeaking();
+      }
+    }
+  }
+
+  async function callStaticCloudChat(clean) {
+    const startMs = Date.now();
+    const groqKey = hasGroqKey();
+    const nowStr = new Date().toLocaleString('pt-BR');
+    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA fofo com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32. Responda em português do Brasil, de forma natural e curta (1 a 3 frases), sem markdown. Para mudar sua expressão, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, normal). Hora local: ${nowStr}.`;
+    const messages = [{ role: 'system', content: sysPrompt }, ...staticHistory.slice(-10), { role: 'user', content: clean }];
+
+    let rawReply = '';
+    let providerLabel = 'Pollinations AI (100% Grátis)';
+
+    if (groqKey) {
+      if (!cachedStaticGroqModel) {
+        const mRes = await fetch('https://api.groq.com/openai/v1/models', {
+          headers: { Authorization: `Bearer ${groqKey}` },
+        });
+        const mData = mRes.ok ? await mRes.json() : { data: [] };
+        const ids = (mData.data || []).map((m) => m.id);
+        const prefs = ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+        cachedStaticGroqModel = prefs.find((p) => ids.includes(p)) || ids.find((id) => !/whisper|tts|guard|orpheus|embed/i.test(id)) || 'llama-3.1-8b-instant';
+      }
+      const gRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+        body: JSON.stringify({ model: cachedStaticGroqModel, messages, temperature: 0.7, max_tokens: 240 }),
+      });
+      if (!gRes.ok) throw new Error(`Groq HTTP ${gRes.status}`);
+      const gData = await gRes.json();
+      rawReply = gData?.choices?.[0]?.message?.content || '';
+      providerLabel = `Groq Free (${cachedStaticGroqModel})`;
+    } else {
+      const pRes = await fetch('https://text.pollinations.ai/openai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'openai', messages, temperature: 0.7, max_tokens: 240 }),
+      });
+      if (!pRes.ok) throw new Error(`Pollinations HTTP ${pRes.status}`);
+      const pData = await pRes.json();
+      rawReply = pData?.choices?.[0]?.message?.content || '';
+    }
+
+    const commands = [];
+    const reply = rawReply.replace(/\[\[CMD:(\{[\s\S]*?\})\]\]/g, (_, j) => {
+      try { commands.push(JSON.parse(j)); } catch (_) {}
+      return '';
+    }).trim();
+
+    staticHistory.push({ role: 'user', content: clean }, { role: 'assistant', content: reply });
+    if (staticHistory.length > 20) staticHistory.splice(0, staticHistory.length - 20);
+    return { reply, commands, provider: providerLabel, latencyMs: Date.now() - startMs };
+  }
+
+  // =========================================================================
+  // Free AI Chat Request
+  // =========================================================================
+  async function sendToMuse(userText, source = 'MIC') {
+    const clean = userText.trim();
+    if (!clean || isProcessingAI) return;
+
+    if (screenSleeping) setScreenSleep(false);
+    isProcessingAI = true;
+    setUIState('thinking');
+    heardLine.textContent = `Você: "${clean}"`;
+    replyLine.textContent = 'Pensando...';
+    logSerial(source, `Prompt recebido: "${clean}"`, 'info');
+
+    try {
+      let data;
+      if (IS_STATIC_HOST) {
+        data = await callStaticCloudChat(clean);
+      } else {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: clean,
+            sessionId: SESSION_ID,
+            provider: aiProvider.value,
+            apiKey: aiApiKey.value.trim(),
+            kaggle: {
+              username: kaggleUser?.value.trim() || '',
+              key: kaggleKey?.value.trim() || '',
+              slug: kaggleSlug?.value.trim() || '',
+            },
+          }),
+        });
+        data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+      }
+      const reply = data.reply || 'Não consegui responder agora.';
+      replyLine.textContent = reply;
+
+      if (data.provider) {
+        providerStatus.textContent = `${data.provider} (${data.latencyMs || 0}ms)`;
+      }
+      logSerial('HTTP', `POST /api/chat 200 OK (${data.latencyMs || 0}ms) -> ${data.provider || 'IA'}`, 'ai');
+
+      // Execute hardware & face expression commands returned by Muse
+      if (Array.isArray(data.commands)) {
+        data.commands.forEach((cmd) => {
+          if (cmd.action === 'mood' && cmd.mood) {
+            setMood(cmd.mood, 8000);
+          } else if (cmd.action === 'led' && cmd.color) {
+            setLedColor(cmd.color);
+            logSerial('GPIO', `LED RGB alterado pela IA para ${cmd.color}`, 'warn');
+          } else if (cmd.action === 'brightness' && cmd.value) {
+            setBrightness(cmd.value);
+            logSerial('AMOLED', `Brilho ajustado pela IA para ${cmd.value}%`, 'warn');
+          } else if (cmd.action === 'timer' && cmd.seconds) {
+            startBoardTimer(cmd.seconds, cmd.label || 'Muse');
+          }
+        });
+      }
+
+      speakText(reply);
+    } catch (err) {
+      replyLine.textContent = 'Erro ao conectar no servidor de IA.';
+      logSerial('HTTP', `Falha na IA: ${err.message}`, 'err');
+      setUIState(alwaysListening ? 'listening' : 'idle');
+    } finally {
+      isProcessingAI = false;
+    }
+  }
+
+  // =========================================================================
+  // Always-Listening Engine (Native Web Speech + Auto Offline Whisper VAD)
+  // =========================================================================
+  function stripWakeWord(transcript) {
+    // Accepts natural Portuguese STT variations of "Claudinho"
+    const regex = /\b(?:ei|oi|olá|ola|ok|hey|fala)?\s*(?:claudinho|cláudinho|claudin|claudio|cláudio|claudim)\b[,:\s]*/i;
+    if (!regex.test(transcript)) return null;
+    return transcript.replace(regex, '').trim();
+  }
+
+  function isSleepCommand(transcript) {
+    return /\b(?:vai\s+dormir|v[aá]\s+dormir|pode\s+dormir|ir\s+dormir|hora\s+de\s+dormir|dorme\s+agora|dorme\s+claudinho|boa\s+noite\s+claudinho|dorme|dormir\s+agora|pode\s+descansar|vai\s+descansar)\b/i.test(
+      transcript
+    );
+  }
+
+  function handleSpokenText(spoken, source) {
+    const clean = spoken.trim();
+    if (!clean || clean.length < 2) return;
+    // Ignore Whisper non-speech hallucinations like [Música], (silêncio), etc.
+    if (/^[\[\(].*[\]\)]$/.test(clean)) return;
+
+    // If Password Spelling Mode is active, handle locally (NEVER send to AI!)
+    if (passwordMode) {
+      handlePasswordSpelling(clean);
+      return;
+    }
+
+    // Voice trigger to enter authorized Password Spelling Mode
+    if (/\b(autorizo\s+digitar\s+senha|modo\s+digitar\s+senha|modo\s+senha|vou\s+soletrar\s+(?:uma\s+)?senha|digitar\s+(?:minha\s+)?senha)\b/i.test(clean)) {
+      setPasswordMode(true, true);
+      return;
+    }
+
+    if (listenMode === 'wake') {
+      // 1. If already awake in conversation, check if user told him to go to sleep
+      if (inConversation && isSleepCommand(clean)) {
+        inConversation = false;
+        playChime(440, 0.14);
+        setMood('sleepy', 2500);
+        heardLine.textContent = `Você: "${clean}"`;
+        replyLine.textContent = 'Tudo bem, vou tirar um cochilo! Quando precisar, é só me chamar de Claudinho.';
+        logSerial('ESP-SR', 'Comando de dormir recebido -> voltando a aguardar "CLAUDINHO"', 'warn');
+        speakText('Tudo bem, vou tirar um cochilo! Quando precisar, é só me chamar de Claudinho.').then(() => {
+          setTimeout(() => {
+            if (!inConversation) setScreenSleep(true);
+          }, 1200);
+        });
+        return;
+      }
+
+      // 2. If already awake in conversation, respond to everything freely!
+      if (inConversation) {
+        if (screenSleeping) setScreenSleep(false);
+        sendToMuse(clean, source);
+        return;
+      }
+
+      // 3. Sleeping / waiting: ONLY wake up when hearing "Claudinho"
+      const command = stripWakeWord(clean);
+      if (command !== null) {
+        inConversation = true;
+        if (screenSleeping) setScreenSleep(false);
+        playChime(740, 0.1);
+        setMood('happy', 1800);
+        logSerial('ESP-SR', 'Wake word "CLAUDINHO" detectada! Conversa livre ATIVADA até "vai dormir".', 'sys');
+        if (command.length > 1) {
+          sendToMuse(command, 'WAKENET');
+        } else {
+          heardLine.textContent = 'Claudinho acordado! (diga "vai dormir" para pausar)';
+          replyLine.textContent = 'Oi! Acordei, pode conversar comigo à vontade.';
+          speakText('Oi! Acordei, pode falar comigo.');
+        }
+      } else {
+        logSerial('ESP-SR', `Dormindo — ignorado (sem "Claudinho"): "${clean}"`, 'sys');
+        setUIState(alwaysListening ? 'listening' : 'idle');
+      }
+    } else {
+      sendToMuse(clean, source);
+    }
+  }
+
+  function downsampleTo16k(float32Array, inputRate) {
+    if (inputRate === 16000) return float32Array;
+    const ratio = inputRate / 16000;
+    const newLen = Math.round(float32Array.length / ratio);
+    const result = new Float32Array(newLen);
+    for (let i = 0; i < newLen; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(float32Array.length, Math.floor((i + 1) * ratio));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += float32Array[j];
+      result[i] = sum / Math.max(1, end - start);
+    }
+    return result;
+  }
+
+  async function enableWhisperFallback(reason) {
+    if (useWhisperFallback || whisperLoading) return;
+    useWhisperFallback = true;
+    whisperLoading = true;
+
+    if (recognition) {
+      try { recognition.abort(); } catch (_) {}
+    }
+
+    logSerial('WHISPER', `SpeechRecognition indisponível (${reason}). Ativando Whisper PT-BR local grátis...`, 'warn');
+    heardLine.textContent = 'Carregando reconhecimento de voz local (Whisper PT-BR)...';
+    micNote.innerHTML = '<strong>Modo Offline Ativado:</strong> Este navegador bloqueia a API de voz do Google, então carregamos o <strong>Whisper PT-BR local (100% grátis)</strong> direto no navegador!';
+
+    try {
+      const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
+      env.allowLocalModels = false;
+      whisperPipeline = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
+        dtype: 'q8',
+      });
+      whisperLoading = false;
+      logSerial('WHISPER', 'Whisper-tiny PT-BR carregado! Ouvindo com VAD automático.', 'info');
+      heardLine.textContent = 'Whisper PT-BR pronto! Pode falar comigo agora.';
+      if (alwaysListening) {
+        setUIState('listening');
+        startVadCapture();
+      }
+    } catch (err) {
+      whisperLoading = false;
+      logSerial('WHISPER', `Erro ao carregar Whisper: ${err.message}`, 'err');
+      heardLine.textContent = 'Abra no Google Chrome/Edge para voz nativa ou digite abaixo.';
+    }
+  }
+
+  function encodeWav16kBase64(float32Samples) {
+    const numSamples = float32Samples.length;
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+    const writeStr = (off, s) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, 16000, true); // 16kHz
+    view.setUint32(28, 32000, true); // ByteRate
+    view.setUint16(32, 2, true); // BlockAlign
+    view.setUint16(34, 16, true); // 16-bit
+    writeStr(36, 'data');
+    view.setUint32(40, numSamples * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < numSamples; i++) {
+      const s = Math.max(-1, Math.min(1, float32Samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function hasGroqKey() {
+    const key = aiApiKey.value.trim() || localStorage.getItem('muse_api_key_groq') || '';
+    return key.startsWith('gsk_') ? key : '';
+  }
+
+  async function processVadAudio(chunks, sampleRate) {
+    const groqKey = hasGroqKey();
+    if ((!groqKey && !whisperPipeline) || isProcessingAI || isSpeaking) return;
+
+    let totalLen = 0;
+    for (const c of chunks) totalLen += c.length;
+    if (totalLen < sampleRate * 0.35) return; // Ignore tiny clicks < 0.35s
+
+    const merged = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+
+    const audio16k = downsampleTo16k(merged, sampleRate);
+    setUIState('thinking');
+
+    // Preferred path: Ultra-fast Groq Whisper Large v3 Turbo (Free Tier)
+    if (groqKey) {
+      heardLine.textContent = 'Ouvindo via Groq Whisper v3 Turbo...';
+      try {
+        let data;
+        if (IS_STATIC_HOST) {
+          const t0 = Date.now();
+          const audioBase64 = encodeWav16kBase64(audio16k);
+          const bin = atob(audioBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const form = new FormData();
+          form.append('file', new Blob([bytes], { type: 'audio/wav' }), 'voz.wav');
+          form.append('model', 'whisper-large-v3-turbo');
+          form.append('language', 'pt');
+          form.append('response_format', 'json');
+          const gRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${groqKey}` },
+            body: form,
+          });
+          if (!gRes.ok) throw new Error(`Groq Whisper HTTP ${gRes.status}`);
+          const gJson = await gRes.json();
+          data = { text: gJson.text || '', latencyMs: Date.now() - t0 };
+        } else {
+          const audioBase64 = encodeWav16kBase64(audio16k);
+          const res = await fetch('/api/transcribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ audioBase64, apiKey: groqKey }),
+          });
+          data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        const text = String(data.text || '').trim();
+        // Filter common Whisper silence hallucinations
+        const noise = /^(obrigado\.?|obrigada\.?|legendas.*|amara\.org.*|tchau\.?|\.+)$/i;
+        if (text && !noise.test(text)) {
+          logSerial('GROQ-STT', `"${text}" (${data.latencyMs || 0}ms)`, 'info');
+          handleSpokenText(text, 'GROQ-STT');
+        } else {
+          setUIState(alwaysListening ? 'listening' : 'idle');
+        }
+      } catch (err) {
+        logSerial('GROQ-STT', `Erro: ${err.message}`, 'err');
+        setUIState(alwaysListening ? 'listening' : 'idle');
+      }
+      return;
+    }
+
+    // Fallback path: Local in-browser Whisper-tiny
+    heardLine.textContent = 'Transcrevendo sua voz (Whisper local)...';
+    logSerial('WHISPER', `Transcrevendo ${(audio16k.length / 16000).toFixed(1)}s de áudio...`, 'sys');
+
+    try {
+      const out = await whisperPipeline(audio16k, {
+        language: 'portuguese',
+        task: 'transcribe',
+      });
+      const text = (out && out.text ? out.text : '').trim();
+      if (text) {
+        logSerial('WHISPER', `Transcrição: "${text}"`, 'info');
+        handleSpokenText(text, 'WHISPER');
+      } else {
+        setUIState(alwaysListening ? 'listening' : 'idle');
+      }
+    } catch (err) {
+      logSerial('WHISPER', `Falha na transcrição: ${err.message}`, 'err');
+      setUIState(alwaysListening ? 'listening' : 'idle');
+    }
+  }
+
+  function startVadCapture() {
+    if (vadActive || !audioCtx || !micStream) return;
+    vadActive = true;
+    vadSampleRate = audioCtx.sampleRate;
+    const source = audioCtx.createMediaStreamSource(micStream);
+    vadProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+
+    const frameMs = (4096 / vadSampleRate) * 1000;
+    const SPEECH_THRESHOLD = 0.018;
+    const SILENCE_COMMIT_MS = 850;
+
+    vadProcessor.onaudioprocess = (e) => {
+      const readyForStt = Boolean(hasGroqKey() || whisperPipeline);
+      if (!alwaysListening || !useWhisperFallback || isSpeaking || isProcessingAI || !readyForStt) {
+        vadSpeaking = false;
+        vadChunks = [];
+        vadSilenceMs = 0;
+        return;
+      }
+
+      const input = e.inputBuffer.getChannelData(0);
+      let sumSq = 0;
+      for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
+      const rms = Math.sqrt(sumSq / input.length);
+
+      if (rms > SPEECH_THRESHOLD) {
+        if (!vadSpeaking) {
+          vadSpeaking = true;
+          vadChunks = [];
+          heardLine.textContent = 'Ouvindo você falar...';
+        }
+        vadSilenceMs = 0;
+        vadChunks.push(new Float32Array(input));
+        if (vadChunks.length * frameMs > 12000) {
+          const captured = vadChunks;
+          vadChunks = [];
+          vadSpeaking = false;
+          vadSilenceMs = 0;
+          processVadAudio(captured, vadSampleRate);
+        }
+      } else if (vadSpeaking) {
+        vadChunks.push(new Float32Array(input));
+        vadSilenceMs += frameMs;
+        if (vadSilenceMs >= SILENCE_COMMIT_MS) {
+          const captured = vadChunks;
+          vadChunks = [];
+          vadSpeaking = false;
+          vadSilenceMs = 0;
+          processVadAudio(captured, vadSampleRate);
+        }
+      }
+    };
+
+    source.connect(vadProcessor);
+    vadProcessor.connect(audioCtx.destination);
+  }
+
+  async function initMicVisualizer() {
+    if (micStream) {
+      if (audioCtx && audioCtx.state === 'suspended') await audioCtx.resume();
+      return true;
+    }
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(micStream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      source.connect(analyser);
+      logSerial('ES7210', 'Stream de áudio do microfone capturado (PCM)', 'info');
+      return true;
+    } catch (err) {
+      logSerial('ES7210', `Permissão de microfone negada ou sem mic: ${err.message}`, 'warn');
+      return false;
+    }
+  }
+
+  async function startAlwaysListening() {
+    const micOk = await initMicVisualizer();
+    if (!micOk) return;
+
+    alwaysListening = true;
+    playChime(587, 0.1);
+    updateListeningUI();
+
+    // If Groq key is configured, immediately use Groq Whisper Large v3 Turbo + VAD (ultra-fast in ANY browser!)
+    if (hasGroqKey()) {
+      useWhisperFallback = true;
+      if (recognition) {
+        try { recognition.abort(); } catch (_) {}
+      }
+      startVadCapture();
+      setUIState('listening');
+      heardLine.textContent = 'Groq Whisper v3 Turbo ativo! Pode falar comigo.';
+      micNote.innerHTML = '<strong>Groq Whisper v3 Turbo Conectado:</strong> Escuta contínua com detecção de voz (VAD) ultra rápida em português — funciona em qualquer navegador!';
+      logSerial('GROQ-STT', 'Escuta contínua ATIVADA via Groq Whisper Large v3 Turbo (PT-BR)', 'info');
+      return;
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec || useWhisperFallback) {
+      if (!whisperPipeline && !whisperLoading) {
+        enableWhisperFallback('API nativa ausente');
+      } else if (whisperPipeline) {
+        startVadCapture();
+        setUIState('listening');
+      }
+      return;
+    }
+
+    if (!recognition) {
+      recognition = new SpeechRec();
+      recognition.lang = 'pt-BR';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onstart = () => {
+        if (!isProcessingAI && !isSpeaking) setUIState('listening');
+      };
+
+      recognition.onresult = (event) => {
+        if (isSpeaking || isProcessingAI) return; // Software AEC
+
+        let interim = '';
+        let finalText = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const chunk = event.results[i][0].transcript;
+          if (event.results[i].isFinal) finalText += chunk;
+          else interim += chunk;
+        }
+
+        if (interim.trim()) {
+          lastInterimText = interim.trim();
+          heardLine.textContent = `... ${lastInterimText}`;
+          if (interimDebounceTimer) clearTimeout(interimDebounceTimer);
+          interimDebounceTimer = setTimeout(() => {
+            if (lastInterimText && !isProcessingAI && !isSpeaking) {
+              const committed = lastInterimText;
+              lastInterimText = '';
+              handleSpokenText(committed, 'MIC-VAD');
+            }
+          }, 1500);
+        }
+
+        if (finalText.trim()) {
+          if (interimDebounceTimer) clearTimeout(interimDebounceTimer);
+          lastInterimText = '';
+          handleSpokenText(finalText.trim(), 'MIC-24H');
+        }
+      };
+
+      recognition.onerror = (ev) => {
+        if (ev.error === 'network' || ev.error === 'service-not-allowed') {
+          // Chromium / embedded browser without Google Speech API key -> switch to local Whisper!
+          enableWhisperFallback(ev.error);
+        } else if (ev.error === 'not-allowed') {
+          alwaysListening = false;
+          updateListeningUI();
+          logSerial('ESP-SR', 'Permissão de microfone bloqueada pelo usuário.', 'err');
+        } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+          logSerial('ESP-SR', `Reconhecimento: ${ev.error} (reiniciando...)`, 'warn');
+        }
+      };
+
+      recognition.onend = () => {
+        if (alwaysListening && !useWhisperFallback && !isSpeaking) {
+          setTimeout(() => {
+            if (alwaysListening && !useWhisperFallback && !isSpeaking) {
+              try { recognition.start(); } catch (_) {}
+            }
+          }, 250);
+        }
+      };
+    }
+
+    try { recognition.start(); } catch (_) {}
+    logSerial('ESP-SR', `Escuta contínua ATIVADA (modo: ${listenMode === 'wake' ? 'Palavra-Chave "Claudinho"' : 'Conversa 24h'})`, 'info');
+  }
+
+  function stopAlwaysListening() {
+    alwaysListening = false;
+    if (recognition) {
+      try { recognition.stop(); } catch (_) {}
+    }
+    updateListeningUI();
+    setUIState('idle');
+    logSerial('ESP-SR', 'Escuta contínua pausada pelo usuário.', 'warn');
+  }
+
+  function updateListeningUI() {
+    btnStartAlwaysOn.classList.toggle('listening', alwaysListening);
+    btnStartLabel.textContent = alwaysListening ? 'Ouvindo o Tempo Todo (Pausar)' : 'Ativar Escuta Contínua';
+    touchMic.classList.toggle('active', alwaysListening);
+    listenBadge.textContent = alwaysListening ? 'OUVINDO 24H' : 'PARADO';
+    listenBadge.classList.toggle('on', alwaysListening);
+    if (alwaysListening && !isProcessingAI && !isSpeaking) {
+      setUIState('listening');
+    }
+  }
+
+  // =========================================================================
+  // Event Listeners
+  // =========================================================================
+  btnStartAlwaysOn.addEventListener('click', () => {
+    if (alwaysListening) stopAlwaysListening();
+    else startAlwaysListening();
+  });
+
+  touchMic.addEventListener('click', () => {
+    if (alwaysListening) stopAlwaysListening();
+    else startAlwaysListening();
+  });
+
+  touchMode.addEventListener('click', () => {
+    listenMode = listenMode === 'wake' ? 'continuous' : 'wake';
+    touchMode.textContent = listenMode === 'wake' ? 'WAKE' : '24H';
+    document.querySelector(`input[name="listenMode"][value="${listenMode}"]`).checked = true;
+    if (alwaysListening) setUIState('listening');
+    logSerial('ESP-SR', `Modo alterado para: ${listenMode === 'wake' ? 'Palavra-Chave "Claudinho"' : 'Conversa Contínua 24h'}`, 'sys');
+  });
+
+  document.querySelectorAll('input[name="listenMode"]').forEach((radio) => {
+    radio.addEventListener('change', (e) => {
+      listenMode = e.target.value;
+      touchMode.textContent = listenMode === 'wake' ? 'WAKE' : '24H';
+      if (alwaysListening) setUIState('listening');
+      logSerial('ESP-SR', `Modo alterado para: ${listenMode === 'wake' ? 'Palavra-Chave "Claudinho"' : 'Conversa Contínua 24h'}`, 'sys');
+    });
+  });
+
+  touchTts.addEventListener('click', () => {
+    ttsEnabled = !ttsEnabled;
+    touchTts.classList.toggle('active', ttsEnabled);
+    if (!ttsEnabled) {
+      stopCurrentSpeech();
+      finishSpeaking();
+    }
+    logSerial('ES8311', ttsEnabled ? 'Alto-falante neural ativado' : 'Alto-falante silenciado (MUTE)', 'sys');
+  });
+
+  // Physical side buttons
+  btnHwPwr.addEventListener('click', () => setScreenSleep(!screenSleeping));
+  btnHwBoot.addEventListener('click', () => {
+    if (screenSleeping) setScreenSleep(false);
+    if (isSpeaking) {
+      stopCurrentSpeech();
+      finishSpeaking();
+    }
+    if (!alwaysListening) startAlwaysListening();
+    else {
+      playChime(740, 0.09);
+      heardLine.textContent = 'Push-to-Talk ativado! Pode falar...';
+      logSerial('GPIO0', 'Botão BOOT/PTT pressionado', 'sys');
+    }
+  });
+
+  orbTapZone.addEventListener('click', () => {
+    if (isSpeaking) {
+      stopCurrentSpeech();
+      finishSpeaking();
+      setMood('surprised', 1800);
+      logSerial('TOUCH', 'Toque AMOLED interrompeu fala', 'sys');
+    } else {
+      playChime(780, 0.09);
+      setMood('happy', 3200);
+      heardLine.textContent = '^ ^ Que carinho bom!';
+      logSerial('TOUCH', 'Carinho nos olhinhos AMOLED -> expressão HAPPY', 'sys');
+      if (!alwaysListening) startAlwaysListening();
+    }
+  });
+
+  if (sleepOverlay) sleepOverlay.addEventListener('click', () => setScreenSleep(false));
+
+  textChatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = textInput.value.trim();
+    if (!val) return;
+    textInput.value = '';
+    sendToMuse(val, 'UART-SIM');
+  });
+
+  document.querySelectorAll('.chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      sendToMuse(chip.dataset.prompt, 'QUICK-TEST');
+    });
+  });
+
+  brightnessSlider.addEventListener('input', (e) => setBrightness(e.target.value));
+  ledColorPicker.addEventListener('input', (e) => setLedColor(e.target.value));
+
+  aiProvider.addEventListener('change', () => {
+    localStorage.setItem('muse_ai_provider', aiProvider.value);
+    syncProviderUI();
+  });
+
+  aiApiKey.addEventListener('input', () => {
+    localStorage.setItem(`muse_api_key_${aiProvider.value}`, aiApiKey.value.trim());
+    syncProviderUI();
+  });
+
+  btnResetMem.addEventListener('click', async () => {
+    await fetch('/api/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: SESSION_ID }),
+    });
+    heardLine.textContent = 'Memória limpa!';
+    replyLine.textContent = 'Pronto para uma nova conversa.';
+    logSerial('MUSE', 'Histórico de conversa reiniciado.', 'warn');
+  });
+
+  if (btnKaggleStatus) btnKaggleStatus.addEventListener('click', () => sendToMuse('Qual o status atual do meu notebook no Kaggle?', 'KAGGLE'));
+  if (btnKagglePull) btnKagglePull.addEventListener('click', () => sendToMuse('Leia o código do meu notebook no Kaggle e me diga rapidamente o que ele faz.', 'KAGGLE'));
+  if (btnKaggleOutput) btnKaggleOutput.addEventListener('click', () => sendToMuse('Verifique os outputs e resultados gerados pelo meu notebook no Kaggle.', 'KAGGLE'));
+  if (btnKaggleRun) btnKaggleRun.addEventListener('click', () => sendToMuse('Rode agora o meu notebook no Kaggle.', 'KAGGLE'));
+
+  btnClearSerial.addEventListener('click', () => {
+    serialOutput.innerHTML = '';
+  });
+
+  // =========================================================================
+  // Live Clock & Telemetry Polling
+  // =========================================================================
+  function updateClock() {
+    const now = new Date();
+    const hhmm = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (amoledClock) amoledClock.textContent = hhmm;
+    if (sleepClock) sleepClock.textContent = hhmm;
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+
+  const pageStartMs = Date.now();
+  async function pollTelemetry() {
+    if (IS_STATIC_HOST) {
+      const upSec = Math.floor((Date.now() - pageStartMs) / 1000);
+      const h = String(Math.floor(upSec / 3600)).padStart(2, '0');
+      const m = String(Math.floor((upSec % 3600) / 60)).padStart(2, '0');
+      const sec = String(upSec % 60).padStart(2, '0');
+      uptimeLabel.textContent = `up ${h}:${m}:${sec}`;
+      return;
+    }
+    try {
+      const res = await fetch('/api/state');
+      const s = await res.json();
+      if (wifiChip) wifiChip.textContent = `WiFi ${s.wifiRssi}dBm`;
+      if (batChip) batChip.textContent = `${s.batteryPct}%`;
+      psramVal.textContent = `${(s.psramUsedKB / 1024).toFixed(1)} / ${(s.psramTotalKB / 1024).toFixed(1)} MB`;
+      heapVal.textContent = `${s.freeHeapKB} KB`;
+      const h = String(Math.floor(s.uptimeSec / 3600)).padStart(2, '0');
+      const m = String(Math.floor((s.uptimeSec % 3600) / 60)).padStart(2, '0');
+      const sec = String(s.uptimeSec % 60).padStart(2, '0');
+      uptimeLabel.textContent = `up ${h}:${m}:${sec}`;
+      if (s.kaggleServerConfigured) {
+        if (kaggleUser && !kaggleUser.value && s.kaggleDefaultUser) kaggleUser.value = s.kaggleDefaultUser;
+        if (kaggleSlug && !kaggleSlug.value && s.kaggleDefaultSlug) kaggleSlug.value = s.kaggleDefaultSlug;
+        if (kaggleStatus) {
+          kaggleStatus.textContent = `Conectado (${s.kaggleDefaultSlug || s.kaggleDefaultUser})`;
+          kaggleStatus.style.color = '#4ade80';
+        }
+      }
+    } catch (_) {}
+  }
+  pollTelemetry();
+  setInterval(pollTelemetry, 3000);
+
+  // Init
+  setLedColor('#38bdf8');
+  setBrightness(85);
+  bootSequence();
+})();

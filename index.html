@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Claudinho — Simulador ESP32-S3 AMOLED 1.75"</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- Discreet Exit Fullscreen button (only visible in Fullscreen Eyes Mode) -->
+  <button id="btnExitFullscreen" class="exit-fs-btn hidden" title="Sair do modo tela cheia">&times;</button>
+  <div class="workbench">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="headerLedDot"></span>
+        <div>
+          <h1>CLAUDINHO <span class="badge">ESP32-S3 SIMULATOR</span></h1>
+          <p class="subtitle">Placa simulada: <strong>Waveshare ESP32-S3-Touch-AMOLED-1.75C</strong> &bull; Bot IA 100% Gratuito &bull; Escuta Contínua</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnFullscreenEyes" class="btn btn-ghost" title="Modo Tela Cheia Só Olhinhos (ideal para celular / J7 Prime)">
+          Tela Cheia (Só Olhinhos)
+        </button>
+        <a href="./firmware/nosso_muse_esp32s3.ino" target="_blank" class="btn btn-ghost" title="Ver código C++ para gravar na placa física">
+          Ver Firmware ESP32 (.ino)
+        </a>
+        <button id="btnResetMem" class="btn btn-ghost">Limpar Memória</button>
+        <button id="btnStartAlwaysOn" class="btn btn-primary">
+          <span class="mic-pulse"></span>
+          <span id="btnStartLabel">Ativar Escuta Contínua</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Layout: Left = Simulated Hardware Board, Right = Dev Workbench -->
+    <main class="main-grid">
+      <!-- LEFT: Physical ESP32-S3-Touch-AMOLED-1.75C Simulation -->
+      <section class="board-stage">
+        <div class="board-label-top">
+          <span>ES7210 Dual-Mic Array (Hardware AEC)</span>
+          <span class="mic-grilles"><span></span><span></span><span></span><span></span></span>
+        </div>
+
+        <div class="hardware-chassis" id="hardwareChassis">
+          <!-- Ambient RGB LED Ring -->
+          <div class="rgb-halo" id="rgbHalo"></div>
+
+          <!-- Physical Side Buttons -->
+          <button class="hw-btn hw-btn-pwr" id="btnHwPwr" title="Botão Físico PWR (Ligar/Acordar Tela)">
+            <span>PWR</span>
+          </button>
+          <button class="hw-btn hw-btn-boot" id="btnHwBoot" title="Botão Físico BOOT / Push-to-Talk (Falar Agora)">
+            <span>PTT</span>
+          </button>
+
+          <!-- Brushed Aluminum Bezel -->
+          <div class="aluminum-bezel">
+            <!-- 1.75" Round AMOLED 466x466 Screen (Pure Black + Only 2 Cute Eyes) -->
+            <div class="amoled-screen" id="amoledScreen">
+              <div class="orb-wrap" id="orbTapZone" title="Toque nos olhinhos para fazer carinho ou interromper">
+                <canvas id="orbCanvas" width="384" height="384"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- USB-C Connector Detail -->
+          <div class="usbc-port" title="USB-C Power + UART0 Serial">
+            <span class="usbc-label">USB-C &bull; 5V</span>
+          </div>
+        </div>
+
+        <!-- Quick Voice / Text Simulator Input Bar -->
+        <div class="sim-input-bar">
+          <!-- External live transcript & status bar (outside the AMOLED screen) -->
+          <div class="external-status">
+            <div class="external-status-top">
+              <span class="state-pill-ext" id="statePill">EM ESPERA</span>
+              <span class="timer-pill-ext hidden" id="timerPill"><span id="timerLabel">Timer</span> <strong id="timerCountdown">00:00</strong></span>
+              <div class="ext-toggles">
+                <button class="touch-btn" id="touchMic" title="Ligar/Desligar Microfone">MIC</button>
+                <button class="touch-btn active" id="touchMode" title="Alternar: Palavra-Chave 'Claudinho' ou Conversa Livre">WAKE</button>
+                <button class="touch-btn active" id="touchTts" title="Ligar/Desligar Voz Neural (Alto-falante ES8311)">VOZ</button>
+              </div>
+            </div>
+            <div class="heard-line" id="heardLine">Diga "Claudinho" ou toque nos olhinhos</div>
+            <div class="reply-line" id="replyLine">Pronto para ouvir você o tempo todo.</div>
+          </div>
+
+          <div class="vu-wrap" title="Nível do Microfone em Tempo Real">
+            <span class="vu-label">MIC</span>
+            <div class="vu-track"><div class="vu-fill" id="vuFill"></div></div>
+          </div>
+          <form id="textChatForm" class="chat-form">
+            <input
+              type="text"
+              id="textInput"
+              placeholder="Ou digite aqui para simular fala no ESP32 (ex: Ei Claudinho, mude o LED para roxo)..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-primary btn-sm">Enviar</button>
+          </form>
+          <div class="quick-chips">
+            <button class="chip" data-prompt="Oi Claudinho! Fique bem feliz e dê um oi fofo!">Feliz ^ ^</button>
+            <button class="chip" data-prompt="Pede pro Antigravity listar os principais projetos da minha pasta Thiago">Antigravity</button>
+            <button class="chip" data-prompt="Mude o LED da placa para roxo neon">LED Roxo</button>
+            <button class="chip" data-prompt="Crie um timer de 15 segundos para o café">Timer 15s</button>
+            <button class="chip" data-prompt="Faça cara de sono porque já está tarde">Com sono</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT: Telemetry, Always-On Mode, AI Bot Settings & UART0 Serial Monitor -->
+      <section class="dev-panel">
+        <!-- Always-Listening Mode Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Escuta Contínua (ESP-SR WakeNet)</h2>
+            <span class="pill-live" id="listenBadge">PARADO</span>
+          </div>
+          <div class="mode-grid">
+            <label class="mode-option">
+              <input type="radio" name="listenMode" value="wake" checked />
+              <div>
+                <strong>Acordar com "Claudinho"</strong>
+                <span>Acorda ao ouvir "Claudinho", conversa livremente e só volta a dormir quando você disser "vai dormir".</span>
+              </div>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="listenMode" value="continuous" />
+              <div>
+                <strong>Conversa Contínua 24h</strong>
+                <span>Toda frase que você falar vai direto para a IA (pausa o mic enquanto o Claudinho fala).</span>
+              </div>
+            </label>
+          </div>
+          <div class="browser-mic-note" id="micNote">
+            Clique em <strong>Ativar Escuta Contínua</strong> no topo para liberar o microfone do navegador (Chrome/Edge recomendado para reconhecimento de voz contínuo em pt-BR).
+          </div>
+          <div class="password-box">
+            <label class="pw-auth-label">
+              <input type="checkbox" id="chkAllowPassword" />
+              <span>Autorizar digitar senhas soletradas no teclado do Windows (nunca envia à IA)</span>
+            </label>
+            <div class="pw-controls">
+              <button type="button" class="btn-tiny" id="btnPasswordMode">Modo Digitar Senha: OFF</button>
+              <span class="mono-dim" id="pwMaskDisplay"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hardware Telemetry Card -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Telemetria ESP32-S3R8 (Simulada)</h2>
+            <span class="mono-dim" id="uptimeLabel">up 00:00:00</span>
+          </div>
+          <div class="telemetry-grid">
+            <div class="metric">
+              <span class="metric-label">CPU</span>
+              <span class="metric-val">LX7 240MHz</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">PSRAM (8MB)</span>
+              <span class="metric-val" id="psramVal">1.8 / 8.0 MB</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">SRAM Livre</span>
+              <span class="metric-val" id="heapVal">316 KB</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Tela</span>
+              <span class="metric-val">466&times;466 AMOLED</span>
+            </div>
+          </div>
+          <div class="hw-sliders">
+            <label class="slider-row">
+              <span>Brilho AMOLED</span>
+              <input type="range" id="brightnessSlider" min="15" max="100" value="85" />
+              <span class="mono-val" id="brightnessVal">85%</span>
+            </label>
+            <label class="slider-row">
+              <span>Cor LED RGB</span>
+              <input type="color" id="ledColorPicker" value="#38bdf8" />
+              <span class="mono-val" id="ledHexVal">#38bdf8</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Free AI Bot Configuration -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Motor de IA Gratuito</h2>
+            <span class="mono-dim" id="providerStatus">Groq Free Tier (Llama 3.3 70B)</span>
+          </div>
+          <div class="ai-config">
+            <select id="aiProvider">
+              <option value="groq" selected>Groq Free Tier (Llama 3.3 70B — ultra rápido)</option>
+              <option value="pollinations">Pollinations AI — 100% Grátis (Sem API Key)</option>
+              <option value="gemini">Google Gemini Free Tier (Gemini 2.5 Flash)</option>
+              <option value="openrouter">OpenRouter Modelos Grátis</option>
+            </select>
+            <input
+              type="password"
+              id="aiApiKey"
+              placeholder="Cole sua chave gratuita do Groq (gsk_...) — salva automaticamente"
+            />
+            <select id="voiceSelect" title="Voz Neural Natural (PT-BR)">
+              <option value="pt-BR-AntonioNeural" selected>Voz Neural: Antônio (Masculina Natural PT-BR)</option>
+              <option value="pt-BR-FabioNeural">Voz Neural: Fábio (Jovem PT-BR)</option>
+              <option value="pt-BR-JulioNeural">Voz Neural: Júlio (Grave PT-BR)</option>
+              <option value="pt-BR-ThalitaMultilingualNeural">Voz Neural: Thalita (Feminina Natural PT-BR)</option>
+              <option value="pt-BR-FranciscaNeural">Voz Neural: Francisca (Suave PT-BR)</option>
+            </select>
+            <div class="browser-mic-note" id="aiKeyHelp">
+              Pegue sua chave 100% gratuita em <a href="https://console.groq.com/keys" target="_blank" style="color:#38bdf8;">console.groq.com/keys</a> (sem cartão). Enquanto estiver vazia, usa Pollinations grátis como reserva.
+            </div>
+          </div>
+        </div>
+
+        <!-- Kaggle Notebook Integration -->
+        <div class="card">
+          <div class="card-header">
+            <h2>Kaggle Notebook (API Oficial)</h2>
+            <span class="mono-dim" id="kaggleStatus">Desconectado</span>
+          </div>
+          <div class="ai-config">
+            <div class="kaggle-row">
+              <input type="text" id="kaggleUser" placeholder="Kaggle Username" autocomplete="off" />
+              <input type="password" id="kaggleKey" placeholder="Kaggle API Key" autocomplete="off" />
+            </div>
+            <input
+              type="text"
+              id="kaggleSlug"
+              placeholder="Link ou slug do notebook (ex: https://www.kaggle.com/code/usuario/meu-notebook)"
+              autocomplete="off"
+            />
+            <div class="kaggle-actions">
+              <label class="btn-tiny" style="cursor:pointer;">
+                Importar kaggle.json
+                <input type="file" id="kaggleJsonFile" accept=".json" class="hidden" />
+              </label>
+              <button type="button" class="btn-tiny" id="btnKaggleStatus">Ver Status</button>
+              <button type="button" class="btn-tiny" id="btnKagglePull">Ler Código</button>
+              <button type="button" class="btn-tiny" id="btnKaggleOutput">Outputs</button>
+              <button type="button" class="btn-tiny btn-run" id="btnKaggleRun">Rodar Agora</button>
+            </div>
+            <div class="browser-mic-note">
+              Gere seu <code>kaggle.json</code> em <a href="https://www.kaggle.com/settings" target="_blank" style="color:#38bdf8;">kaggle.com/settings</a> (API &rarr; Create New Token). Depois peça por voz: <em>"Claudinho, qual o status do meu notebook?"</em> ou <em>"Claudinho, roda meu notebook no Kaggle"</em>.
+            </div>
+          </div>
+        </div>
+
+        <!-- UART0 Serial Monitor -->
+        <div class="card serial-card">
+          <div class="card-header">
+            <h2>Monitor Serial UART0 (115200 baud)</h2>
+            <button id="btnClearSerial" class="btn-tiny">Limpar</button>
+          </div>
+          <div class="serial-output" id="serialOutput"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
