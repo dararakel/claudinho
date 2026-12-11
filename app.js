@@ -715,9 +715,9 @@
     const taskFinal = anexarContextoBox(task);
     isWorkingOnTask = true;
     setUIState('thinking');
-    replyLine.textContent = 'Mandei para o Antigravity no PC...';
+    replyLine.textContent = 'Uai, peraí... mandei esse trem pro Antigravity no PC!';
     logSerial('AGY', `Tarefa enviada ao Antigravity: "${task}"`, 'sys');
-    speakText('Mandei para o Antigravity no PC. Já te conto.');
+    speakText('Uai, peraí! Já mandei esse trem pro Antigravity lá no PC, já já eu te conto.');
     const porAgente = {};
     let ultimoAgente = '';
     try {
@@ -755,9 +755,9 @@
       const bruto = (porAgente[ultimoAgente] || '').replace(/[*_#`>]+/g, '').replace(/\s+/g, ' ').trim();
       const resumo = bruto.length > 320 ? '...' + bruto.slice(-320) : bruto;
       isWorkingOnTask = false;
-      replyLine.textContent = resumo || 'O Antigravity terminou.';
+      replyLine.textContent = resumo || 'Prontim! O Antigravity terminou esse trem.';
       logSerial('AGY', 'Tarefa concluída.', 'info');
-      await speakText(resumo ? 'O Antigravity terminou. ' + resumo : 'O Antigravity terminou a tarefa.');
+      await speakText(resumo ? 'Prontim, sô! O Antigravity terminou: ' + resumo : 'Prontim! O Antigravity terminou a tarefa direitinho.');
     } catch (err) {
       isWorkingOnTask = false;
       const msg = err.message === 'token'
@@ -1850,7 +1850,12 @@
     const startMs = Date.now();
     const groqKey = semGroq ? '' : hasGroqKey();
     const nowStr = new Date().toLocaleString('pt-BR');
-    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA fofo com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32. Responda em português do Brasil, de forma natural e curta (1 a 3 frases), sem markdown. Para mudar sua expressão, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal). TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
+    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA muito simpático, bem-humorado, esperto e carismático de Goiânia (Goiás), com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32.
+Personalidade e jeito de falar:
+- Fale em português do Brasil com jeitinho natural e gostoso de Goiânia! Use de forma espontânea e dosada expressões goianas como "uai, peraí...", "opa, bão?", "rapaiz...", "trem bão", "nó, que massa!", "beleza pura", "sô", "prontim", "cê", "tá bão?" — sem exagerar em toda palavra, soando como um amigo goiano de verdade, caloroso e parceiro.
+- Mantenha as respostas curtas e faladas naturalmente (1 a 3 frases), sem markdown, asteriscos ou listas.
+- Para mudar a expressão dos seus 2 olhinhos, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal).
+- TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
     const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade.';
     const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-20), { role: 'user', content: clean }];
 
@@ -2052,9 +2057,9 @@
         playChime(440, 0.14);
         setMood('sleepy', 2500);
         heardLine.textContent = `Você: "${clean}"`;
-        replyLine.textContent = 'Tudo bem, vou tirar um cochilo! Quando precisar, é só me chamar de Claudinho.';
+        replyLine.textContent = 'Beleza pura, vô tirar um cochilo aqui! Qualquer trem cê me chama de Claudinho, tá bão?';
         logSerial('ESP-SR', 'Comando de dormir recebido -> voltando a aguardar "CLAUDINHO"', 'warn');
-        speakText('Tudo bem, vou tirar um cochilo! Quando precisar, é só me chamar de Claudinho.').then(() => {
+        speakText('Beleza pura, vô tirar um cochilo aqui! Qualquer coisa cê me chama de Claudinho, tá bão?').then(() => {
           setTimeout(() => {
             if (!inConversation) setScreenSleep(true);
           }, 1200);
@@ -2081,8 +2086,8 @@
           sendToMuse(command, 'WAKENET');
         } else {
           heardLine.textContent = 'Claudinho acordado! (diga "vai dormir" para pausar)';
-          replyLine.textContent = 'Oi! Acordei, pode conversar comigo à vontade.';
-          speakText('Oi! Acordei, pode falar comigo.');
+          replyLine.textContent = 'Opa, bão? Acordei, pode desembolar aí que eu tô ouvindo!';
+          speakText('Opa, bão? Acordei! Pode falar comigo, sô.');
         }
       } else {
         logSerial('ESP-SR', `Dormindo — ignorado (sem "Claudinho"): "${clean}"`, 'sys');
