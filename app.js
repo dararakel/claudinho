@@ -15,11 +15,74 @@
   let trocasDesdeResumo = Number((() => { try { return localStorage.getItem('claudinho_trocas') || '0'; } catch (_) { return '0'; } })()) || 0;
   let resumindoMemoria = false;
 
-  function salvarHistorico() {
+  function salvarHistorico(semNuvem) {
     try {
       localStorage.setItem(HIST_KEY, JSON.stringify(staticHistory.slice(-HIST_MAX)));
       localStorage.setItem('claudinho_trocas', String(trocasDesdeResumo));
+      localStorage.setItem('claudinho_hist_ts', String(Date.now()));
     } catch (_) {}
+    if (!semNuvem) agendarNuvem();
+  }
+
+  // ===== Memória na nuvem (Supabase do projeto motora) =====
+  // Só quem tem a "chave da memória" lê/grava. Use a mesma chave em outro aparelho para ter a mesma memória.
+  const SUPA_URL = 'https://epswrtcwszhbapaxdpzz.supabase.co';
+  const SUPA_KEY = 'sb_publishable__oIByVcuA-IHdsxR9rgY9Q_Iersnb3R';
+  function chaveMemoria() {
+    let k = '';
+    try { k = (localStorage.getItem('claudinho_nuvem_chave') || '').trim(); } catch (_) {}
+    if (k.length < 16) {
+      const bytes = new Uint8Array(18);
+      crypto.getRandomValues(bytes);
+      k = 'claudinho-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      try { localStorage.setItem('claudinho_nuvem_chave', k); } catch (_) {}
+    }
+    return k;
+  }
+  async function rpcSupabase(funcao, corpo) {
+    const r = await fetch(`${SUPA_URL}/rest/v1/rpc/${funcao}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}` },
+      body: JSON.stringify(corpo),
+    });
+    if (!r.ok) throw new Error('Supabase HTTP ' + r.status);
+    const txt = await r.text();
+    return txt ? JSON.parse(txt) : null;
+  }
+  let timerNuvem = null;
+  function agendarNuvem() {
+    if (timerNuvem) clearTimeout(timerNuvem);
+    timerNuvem = setTimeout(salvarNaNuvem, 1500);
+  }
+  async function salvarNaNuvem() {
+    timerNuvem = null;
+    try {
+      await rpcSupabase('claudinho_salvar', { p_chave: chaveMemoria(), p_historico: staticHistory.slice(-HIST_MAX), p_memoria: memoriaLonga || '' });
+      logSerial('NUVEM', 'Memória salva no Supabase.', 'sys');
+    } catch (err) {
+      logSerial('NUVEM', `Não consegui salvar a memória na nuvem (${err.message}).`, 'warn');
+    }
+  }
+  async function carregarDaNuvem() {
+    try {
+      const d = await rpcSupabase('claudinho_ler', { p_chave: chaveMemoria() });
+      if (!d) return;
+      const tsNuvem = d.atualizado_em ? Date.parse(d.atualizado_em) : 0;
+      const tsLocal = Number(localStorage.getItem('claudinho_hist_ts') || '0') || 0;
+      const temNaNuvem = (Array.isArray(d.historico) && d.historico.length) || d.memoria;
+      if (temNaNuvem && tsNuvem >= tsLocal) {
+        staticHistory.length = 0;
+        (d.historico || []).filter((m) => m && m.role && typeof m.content === 'string').slice(-HIST_MAX).forEach((m) => staticHistory.push(m));
+        memoriaLonga = d.memoria || '';
+        try { localStorage.setItem(MEM_KEY, memoriaLonga); } catch (_) {}
+        salvarHistorico(true);
+        logSerial('NUVEM', `Memória carregada do Supabase (${staticHistory.length} mensagens).`, 'info');
+      } else if (staticHistory.length || memoriaLonga) {
+        salvarNaNuvem();
+      }
+    } catch (err) {
+      logSerial('NUVEM', `Sem acesso à memória na nuvem agora (${err.message}); usando a do aparelho.`, 'warn');
+    }
   }
 
   async function perguntarIA(messages, maxTokens) {
@@ -494,6 +557,13 @@
   }
   criarCampoHub('hubUrlInput', 'Endereço do PC (Antigravity) — https://....trycloudflare.com', 'claudinho_hub_url', 'url');
   criarCampoHub('hubTokenInput', 'Token do PC (config.json do hub)', 'claudinho_hub_token', 'password');
+  chaveMemoria();
+  criarCampoHub('memChaveInput', 'Chave da memória (use a mesma em outro aparelho)', 'claudinho_nuvem_chave', 'text');
+  (() => {
+    const campo = document.getElementById('memChaveInput');
+    if (campo) campo.addEventListener('change', () => { if (campo.value.trim().length >= 16) carregarDaNuvem(); });
+  })();
+  carregarDaNuvem();
 
   async function sendToAntigravity(task) {
     const base = (localStorage.getItem('claudinho_hub_url') || '').trim().replace(/\/+$/, '');
@@ -2044,6 +2114,7 @@
     memoriaLonga = '';
     trocasDesdeResumo = 0;
     try { localStorage.removeItem(HIST_KEY); localStorage.removeItem(MEM_KEY); localStorage.removeItem('claudinho_trocas'); } catch (_) {}
+    salvarNaNuvem();
     if (!IS_STATIC_HOST) {
       try {
         await fetch('/api/reset', {
