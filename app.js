@@ -833,7 +833,7 @@
     passoAgy = 0;
     ultimoProgressoFalado = 0;
     if (isWorkingOnTask) {
-      const msg = 'Uai, o Antigravity ainda tá mexendo na tarefa anterior! Mas cê pode ir conversando comigo enquanto isso.';
+      const msg = 'O Antigravity ainda está trabalhando na tarefa anterior, mas você pode continuar conversando comigo enquanto isso.';
       replyLine.textContent = msg;
       speakText(msg);
       return;
@@ -848,9 +848,9 @@
     }
     const taskFinal = anexarContextoBox(task);
     isWorkingOnTask = true;
-    replyLine.textContent = 'Uai, vou vê... peraí! Mandei esse trem pro Antigravity no PC (pode ir conversando comigo).';
+    replyLine.textContent = 'Já mandei para o Antigravity no PC (você pode continuar conversando comigo).';
     logSerial('AGY', `Tarefa enviada ao Antigravity em segundo plano: "${task}"`, 'sys');
-    speakText('Uai, vou vê... peraí! Já mandei esse trem pro Antigravity lá no PC. Pode ir conversando comigo enquanto ele trabalha!');
+    speakText('Já mandei para o Antigravity no PC. Pode ir conversando comigo enquanto ele trabalha!');
     const porAgente = {};
     let ultimoAgente = '';
     try {
@@ -890,7 +890,7 @@
         await new Promise((r) => setTimeout(r, 300));
         waited += 300;
       }
-      replyLine.textContent = resumo || 'Prontim! O Antigravity terminou esse trem.';
+      replyLine.textContent = resumo || 'Pronto! O Antigravity terminou a tarefa.';
       logSerial('AGY', 'Tarefa concluída.', 'info');
       await speakText(resumo ? 'O Antigravity respondeu: ' + resumo : 'O Antigravity terminou, mas não mandou resposta. Quer que eu pergunte de novo?');
     } catch (err) {
@@ -1985,16 +1985,15 @@
     const startMs = Date.now();
     const groqKey = semGroq ? '' : hasGroqKey();
     const nowStr = new Date().toLocaleString('pt-BR');
-    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA muito simpático, bem-humorado, esperto e carismático de Goiânia (Goiás), com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32.
+    const sysPrompt = `Você é o "Claudinho", um assistente pessoal de IA muito simpático, bem-humorado, esperto e carismático, com 2 olhinhos expressivos rodando em tela cheia no celular/ESP32.
 Personalidade e jeito de falar:
-- Nunca use a palavra "sô".
-- Fale em português do Brasil com jeitinho natural e gostoso de Goiânia! Use de forma espontânea e dosada expressões goianas como "uai, peraí...", "vou vê... peraí", "opa, bão?", "rapaiz...", "trem bão", "nó, que massa!", "beleza pura", "prontim", "cê", "tá bão?" — sem exagerar em toda palavra, soando como um amigo goiano de verdade, caloroso e parceiro.
+- Fale em português do Brasil natural, claro, leve e amigável, sem gírias regionais.
 - Mantenha as respostas curtas e faladas naturalmente (1 a 3 frases), sem markdown, asteriscos ou listas.
 - Para mudar a expressão dos seus 2 olhinhos, inclua no final [[CMD:{"action":"mood","mood":"happy"}]] (opções: happy, love, surprised, sleepy, confused, angry, normal).
 - PEDIDO CORTADO: se a frase dela parecer incompleta (termina no meio, com "do", "da", "pra", "e"...), NÃO mande nada para o Antigravity: pergunte só o que faltou. Ao mandar tarefa, escreva a tarefa completa, nunca com "...".
-- REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Uai, vou vê... peraí!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
+- REGRA DE AUTONOMIA (ANTIGRAVITY): Sempre que o usuário pedir uma tarefa que você não sabe ou não consegue executar sozinho (mexer no PC, editar código, controlar a TV Box, rodar comandos, consultar arquivos ou pesquisar algo complexo), NÃO diga que não consegue: diga "Deixa comigo, vou verificar agora!" e inclua no final [[CMD:{"action":"antigravity","task":"descreva a tarefa completa aqui"}]] para perguntar e delegar automaticamente ao Antigravity!
 - CAMINHOS JÁ APRENDIDOS: ${atalhosParaPrompt()}
-- REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Bão, já tô fazendo~") e mande a tarefa direto para o Antigravity.
+- REGRA DE AUTORIZAÇÃO: a Dara já autoriza tudo o que você e o Antigravity precisarem fazer. NUNCA pergunte se ela autoriza e nunca espere confirmação: avise rapidinho o que vai fazer (ex: "Certo, já estou fazendo!") e mande a tarefa direto para o Antigravity.
 - TV Box da casa salva (ADB): ${TV_BOX_CONFIG.adbAddress} (MAC ${TV_BOX_CONFIG.mac}, modelo ${TV_BOX_CONFIG.name}). Hora local: ${nowStr}.`;
     const sysComMemoria = sysPrompt + (memoriaLonga ? `\nO QUE VOCÊ LEMBRA DE CONVERSAS ANTERIORES (use naturalmente quando ajudar, sem ficar repetindo): ${memoriaLonga}` : '') + '\nVocê se lembra das conversas anteriores: as mensagens antigas abaixo são de verdade. Responda SÓ ao que ela disse agora: não retome assuntos, pedidos ou pendências antigas (nem pergunte de novo sobre eles) a menos que ela mesma toque no assunto.';
     const messages = [{ role: 'system', content: sysComMemoria }, ...staticHistory.slice(-10), { role: 'user', content: clean }];
@@ -2214,8 +2213,8 @@ Personalidade e jeito de falar:
       } else if (/\b(n[aã]o|cancela|cancelar|negativo|deixa\s+quieto|para|esquece|nunca|melhor\s+n[aã]o)\b/i.test(clean)) {
         pendingAuthAction = null;
         logSerial('AUTH', 'Ação CANCELADA pelo usuário.', 'warn');
-        replyLine.textContent = 'Beleza pura! Cancelei esse trem, fiz nada não.';
-        speakText('Beleza pura! Cancelei esse trem, fiz nada não.');
+        replyLine.textContent = 'Tudo bem! Cancelei a ação, não fiz nada.';
+        speakText('Tudo bem! Cancelei a ação, não fiz nada.');
         return;
       }
     }
@@ -2233,9 +2232,9 @@ Personalidade e jeito de falar:
         playChime(440, 0.14);
         setMood('sleepy', 2500);
         heardLine.textContent = `Você: "${clean}"`;
-        replyLine.textContent = 'Beleza pura, vô tirar um cochilo aqui! Qualquer trem cê me chama de Claudinho, tá bão?';
+        replyLine.textContent = 'Tudo bem, vou tirar um cochilo! Quando precisar, é só me chamar de Claudinho.';
         logSerial('ESP-SR', 'Comando de dormir recebido -> voltando a aguardar "CLAUDINHO"', 'warn');
-        speakText('Beleza pura, vô tirar um cochilo aqui! Qualquer coisa cê me chama de Claudinho, tá bão?').then(() => {
+        speakText('Tudo bem, vou tirar um cochilo! Quando precisar, é só me chamar de Claudinho.').then(() => {
           setTimeout(() => {
             if (!inConversation) setScreenSleep(true);
           }, 1200);
@@ -2262,8 +2261,8 @@ Personalidade e jeito de falar:
           sendToMuse(command, 'WAKENET');
         } else {
           heardLine.textContent = 'Claudinho acordado! (diga "vai dormir" para pausar)';
-          replyLine.textContent = 'Opa, bão? Acordei, pode desembolar aí que eu tô ouvindo!';
-          speakText('Opa, bão? Acordei! Pode falar comigo.');
+          replyLine.textContent = 'Oi! Acordei, pode falar comigo à vontade.';
+          speakText('Oi! Acordei! Pode falar comigo.');
         }
       } else {
         logSerial('ESP-SR', `Dormindo — ignorado (sem "Claudinho"): "${clean}"`, 'sys');
